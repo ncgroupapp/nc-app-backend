@@ -294,25 +294,27 @@ export class LicitationsService {
           );
         }
       }
-
-      // Remove existing products
-      await this.licitationProductRepository.delete({ licitationId: id });
-      
-      // Add new products
-      const licitationProducts = productsWithQuantity.map(({ productId, quantity }) =>
-        this.licitationProductRepository.create({
-          licitationId: id,
-          productId,
-          quantity: quantity || 1,
-        })
-      );
-      await this.licitationProductRepository.save(licitationProducts);
     }
 
     this.updateLicitationFields(licitation, fieldsToUpdate);
+    // The product rows are written directly below; leaving the loaded list on the entity would make
+    // the cascading save() detach the new rows (licitationId = null) and fail.
+    licitation.licitationProducts = undefined;
 
     try {
-      await this.licitationRepository.save(licitation);
+      // Products and fields in one transaction, so a failure leaves the licitation as it was
+      await this.licitationRepository.manager.transaction(async (manager) => {
+        if (productsWithQuantity.length > 0) {
+          await manager.delete(LicitationProduct, { licitationId: id });
+          await manager.save(
+            LicitationProduct,
+            productsWithQuantity.map(({ productId, quantity }) =>
+              manager.create(LicitationProduct, { licitationId: id, productId, quantity: quantity || 1 }),
+            ),
+          );
+        }
+        await manager.save(Licitation, licitation);
+      });
       this.logger.log(
         `Licitation updated successfully: ID ${id}, call number: ${licitation.callNumber}`,
       );
