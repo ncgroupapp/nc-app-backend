@@ -15,6 +15,27 @@ import { PaginationDto } from "../shared/dto/pagination.dto";
 import { PaginatedResult } from "../shared/interfaces/paginated-result.interface";
 import { ERROR_MESSAGES } from "../shared/constants/error-messages.constants";
 
+/** List filter: Uruguayan providers, foreign ones, or the ones missing data (Uruguayan without RUT, or no email or phone) */
+export type ProviderScope = "uy" | "ext" | "incomplete";
+
+export interface ProviderSummary {
+  total: number;
+  uruguay: number;
+  foreign: number;
+  /** Uruguayan providers without a RUT (foreign ones have no RUT) */
+  withoutRut: number;
+  /** Providers with no email and no phone in any contact */
+  withoutContact: number;
+  countries: Array<{ country: string; providers: number }>;
+}
+
+/** A provider in the list, with how many products it supplies */
+export type ProviderWithCount = Provider & { productCount: number };
+
+const IS_URUGUAY = `upper(trim(provider.country)) = 'URUGUAY'`;
+const HAS_RUT = `coalesce(trim(provider.rut), '') <> ''`;
+const HAS_CONTACT = `EXISTS (SELECT 1 FROM jsonb_array_elements(provider.contacts) c WHERE coalesce(c->>'email', '') LIKE '%@%' OR regexp_replace(coalesce(c->>'phone', ''), '[^0-9]', '', 'g') ~ '[0-9]{6}')`;
+
 @Injectable()
 export class ProvidersService {
   private readonly logger = new Logger(ProvidersService.name);
@@ -51,7 +72,23 @@ export class ProvidersService {
     }
   }
 
-  async findAll(paginationDto: PaginationDto, filters?: { brand?: string }): Promise<PaginatedResult<Provider>> {
+  async getSummary(): Promise<ProviderSummary> {
+    const [totals] = await this.providerRepository.query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE ${IS_URUGUAY})::int AS uruguay,
+              count(*) FILTER (WHERE ${IS_URUGUAY} AND NOT (${HAS_RUT}))::int AS "withoutRut",
+              count(*) FILTER (WHERE NOT ${HAS_CONTACT})::int AS "withoutContact"
+       FROM providers provider`,
+    );
+    // Country written in different ways (URUGUAY / Uruguay) counts once
+    const countries: Array<{ country: string; providers: number }> = await this.providerRepository.query(
+      `SELECT CASE WHEN length(trim(provider.country)) <= 3 THEN upper(trim(provider.country)) ELSE initcap(lower(trim(provider.country))) END AS country, count(*)::int AS providers
+       FROM providers provider GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 8`,
+    );
+    return { total: totals.total, uruguay: totals.uruguay, foreign: totals.total - totals.uruguay, withoutRut: totals.withoutRut, withoutContact: totals.withoutContact, countries };
+  }
+
+  async findAll(paginationDto: PaginationDto, filters?: { brand?: string; scope?: ProviderScope }): Promise<PaginatedResult<ProviderWithCount>> {
     const { page = 1, limit = 10, search } = paginationDto;
     this.logger.debug(`Finding providers with page: ${page}, limit: ${limit}${search ? `, search: ${search}` : ''}${filters?.brand ? `, brand: ${filters.brand}` : ''}`);
 
@@ -71,7 +108,21 @@ export class ProvidersService {
       queryBuilder.andWhere("array_to_string(provider.brands, ',') ILIKE :brand", { brand: `%${filters.brand}%` });
     }
 
-    const [data, total] = await queryBuilder.getManyAndCount();
+    if (filters?.scope === "uy") queryBuilder.andWhere(IS_URUGUAY);
+    if (filters?.scope === "ext") queryBuilder.andWhere(`NOT (${IS_URUGUAY})`);
+    if (filters?.scope === "incomplete") queryBuilder.andWhere(`((${IS_URUGUAY} AND NOT (${HAS_RUT})) OR NOT ${HAS_CONTACT})`);
+
+    const [providers, total] = await queryBuilder.getManyAndCount();
+
+    // How many products each provider of the page supplies
+    const counts: Array<{ providerId: number; n: number }> = providers.length
+      ? await this.providerRepository.query(
+          `SELECT "providerId", count(*)::int AS n FROM product_providers WHERE "providerId" = ANY($1) GROUP BY 1`,
+          [providers.map((p) => p.id)],
+        )
+      : [];
+    const countById = new Map(counts.map((c) => [Number(c.providerId), c.n]));
+    const data = providers.map((p) => Object.assign(p, { productCount: countById.get(p.id) ?? 0 }));
 
     this.logger.log(`Found ${data.length} providers`);
     return {

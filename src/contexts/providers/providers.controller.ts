@@ -20,11 +20,11 @@ import {
   ApiQuery,
   ApiBody,
 } from "@nestjs/swagger";
-import { ProvidersService } from "./providers.service";
+import { ProviderSummary, ProvidersService } from "./providers.service";
 import { CreateProviderDto } from "./dto/create-provider.dto";
 import { UpdateProviderDto } from "./dto/update-provider.dto";
 import { Provider } from "./entities/provider.entity";
-import { PaginationDto } from "../shared/dto/pagination.dto";
+import { FilterProvidersDto } from "./dto/filter-providers.dto";
 import { PaginatedResult } from "../shared/interfaces/paginated-result.interface";
 import { TransformInterceptor } from "../shared/interceptors/transform.interceptor";
 
@@ -71,17 +71,26 @@ export class ProvidersController {
     description: "Filter by Brand",
     type: String,
   })
-  async findAll(
-    @Query() paginationDto: PaginationDto,
-    @Query("rut") rut?: string,
-    @Query("brand") brand?: string
-  ): Promise<PaginatedResult<Provider> | Provider[]> {
-    this.logger.debug(`GET /providers${rut ? `?rut=${rut}` : ""}${brand ? `?brand=${brand}` : ""}`);
+  @ApiQuery({
+    name: "scope",
+    required: false,
+    description: "uy: Uruguayan providers, ext: foreign ones, incomplete: Uruguayan without RUT or no email/phone",
+    enum: ["uy", "ext", "incomplete"],
+  })
+  async findAll(@Query() filters: FilterProvidersDto): Promise<PaginatedResult<Provider> | Provider[]> {
+    const { rut, brand, scope, ...pagination } = filters;
+    this.logger.debug(`GET /providers ${JSON.stringify(filters)}`);
     if (rut) {
       const provider = await this.providersService.findByRut(rut);
       return provider ? [provider] : [];
     }
-    return this.providersService.findAll(paginationDto, { brand });
+    return this.providersService.findAll(pagination, { brand, scope });
+  }
+
+  @Get("summary")
+  @ApiOperation({ summary: "Totals for the providers page: Uruguayan / foreign, missing RUT or contact, by country" })
+  async getSummary(): Promise<ProviderSummary> {
+    return this.providersService.getSummary();
   }
 
   @Get(":id")

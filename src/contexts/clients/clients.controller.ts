@@ -24,7 +24,7 @@ import {
   ApiResponse,
   ApiQuery,
 } from "@nestjs/swagger";
-import { ClientsService, MAX_CLIENT_LOGO_BYTES } from "./clients.service";
+import { ClientsService, ClientsSummary, MAX_CLIENT_LOGO_BYTES } from "./clients.service";
 import { CreateClientDto } from "./dto/create-client.dto";
 import { UpdateClientDto } from "./dto/update-client.dto";
 import { Client } from "./entities/client.entity";
@@ -96,6 +96,12 @@ export class ClientsController {
   async findAll(@Query() filterDto: PaginationDto): Promise<PaginatedResult<Client>> {
     this.logger.debug(`GET /clients with filters: ${JSON.stringify(filterDto)}`);
     return this.clientsService.findAll(filterDto);
+  }
+
+  @Get("summary")
+  @ApiOperation({ summary: "Totals for the clients page and, per client, licitations and billing of the last 12 months" })
+  async getSummary(): Promise<ClientsSummary> {
+    return this.clientsService.getSummary();
   }
 
   @Get(":id")
