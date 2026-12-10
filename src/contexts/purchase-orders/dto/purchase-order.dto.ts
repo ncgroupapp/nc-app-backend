@@ -57,6 +57,13 @@ export class FilterPurchaseOrdersDto {
   @IsString()
   search?: string;
 
+  /** Only the orders linked to this licitation */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  licitationId?: number;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

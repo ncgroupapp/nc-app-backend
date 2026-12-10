@@ -68,6 +68,17 @@ export class AdjudicationsService {
   }
 
   async create(createAdjudicationDto: CreateAdjudicationDto): Promise<Adjudication> {
+    // Decimal columns come back from Postgres as strings ("10.00"): turn them into numbers
+    // so quantities add up instead of being concatenated ("0" + "10.00" = "010.00").
+    createAdjudicationDto = {
+      ...createAdjudicationDto,
+      items: (createAdjudicationDto.items || []).map((item) => ({
+        ...item,
+        quantity: Number(item.quantity),
+        unitPrice: Number(item.unitPrice),
+      })),
+    };
+
     // Validate that quotation exists
     const quotation = await this.quotationRepository.findOne({
       where: { id: createAdjudicationDto.quotationId },
@@ -122,15 +133,20 @@ export class AdjudicationsService {
             i => i.productId === itemDto.productId
           );
 
-          const previousQuantityInAdjudication = existingItemInAdjudication ? existingItemInAdjudication.quantity : 0;
-          const currentAwardedTotal = quotationItem.awardedQuantity || 0;
-          
-          // La nueva cantidad total adjudicada es: (total anterior) - (lo que ya estaba en esta adjudicación) + (lo nuevo)
-          const newAwarded = currentAwardedTotal - previousQuantityInAdjudication + itemDto.quantity;
-          
+          const previousQuantityInAdjudication = existingItemInAdjudication ? Number(existingItemInAdjudication.quantity) : 0;
+          const currentAwardedTotal = Number(quotationItem.awardedQuantity) || 0;
+          const quotedQuantity = Number(quotationItem.quantity);
+
+          // La nueva cantidad total adjudicada es: (total anterior) - (lo que ya estaba en esta adjudicación) + (lo nuevo).
+          // Nunca más de lo cotizado: el botón de la cotización ya guarda la cantidad antes de llegar acá.
+          const newAwarded = Math.min(
+            currentAwardedTotal - previousQuantityInAdjudication + itemDto.quantity,
+            quotedQuantity,
+          );
+
           quotationItem.awardedQuantity = newAwarded;
 
-          if (newAwarded >= quotationItem.quantity) {
+          if (newAwarded >= quotedQuantity) {
             quotationItem.awardStatus = QuotationAwardStatus.AWARDED;
           } else if (newAwarded > 0) {
             quotationItem.awardStatus = QuotationAwardStatus.PARTIALLY_AWARDED;

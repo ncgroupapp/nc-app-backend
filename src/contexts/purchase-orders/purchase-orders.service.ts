@@ -96,16 +96,18 @@ export class PurchaseOrdersService implements OnModuleInit {
     const page = filters.page ?? 1;
     const limit = Math.min(filters.limit ?? 25, 200);
     const search = filters.search?.trim() ? `%${filters.search.trim()}%` : null;
-    const where = `WHERE ($1::text IS NULL OR po.number ILIKE $1 OR c.name ILIKE $1 OR l."callNumber" ILIKE $1 OR l."internalNumber" ILIKE $1)`;
+    const licitationId = filters.licitationId ?? null;
+    const where = `WHERE ($1::text IS NULL OR po.number ILIKE $1 OR c.name ILIKE $1 OR l."callNumber" ILIKE $1 OR l."internalNumber" ILIKE $1)
+                     AND ($2::int IS NULL OR po."licitationId" = $2)`;
     const [data, [{ count }]] = await Promise.all([
       this.dataSource.query(
-        `${BASE_SELECT} ${where} ORDER BY po."issueDate" DESC NULLS LAST, po.id DESC LIMIT $2 OFFSET $3`,
-        [search, limit, (page - 1) * limit],
+        `${BASE_SELECT} ${where} ORDER BY po."issueDate" DESC NULLS LAST, po.id DESC LIMIT $3 OFFSET $4`,
+        [search, licitationId, limit, (page - 1) * limit],
       ),
       this.dataSource.query(
         `SELECT COUNT(*)::int AS count FROM purchase_orders po
            LEFT JOIN clients c ON c.id = po."clientId" LEFT JOIN licitations l ON l.id = po."licitationId" ${where}`,
-        [search],
+        [search, licitationId],
       ),
     ]);
     return { data, meta: { total: count, page, limit, lastPage: Math.max(1, Math.ceil(count / limit)) } };
