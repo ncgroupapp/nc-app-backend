@@ -19,7 +19,7 @@ import {
   ApiOperation,
   ApiResponse,
 } from "@nestjs/swagger";
-import { CostComparisonProduct, LicitationDeleteImpact, LicitationsService } from "./licitations.service";
+import { CostComparisonProduct, LicitationDeleteImpact, LicitationMonthlyAmount, LicitationsService } from "./licitations.service";
 import { CreateLicitationDto } from "./dto/create-licitation.dto";
 import { UpdateLicitationDto } from "./dto/update-licitation.dto";
 import { Licitation, LicitationStatus } from "./entities/licitation.entity";
@@ -55,6 +55,14 @@ export class LicitationsController {
   @ApiOperation({ summary: "Number of licitations in each status, over all licitations" })
   async countByStatus(): Promise<Record<LicitationStatus, number>> {
     return this.licitationsService.countByStatus();
+  }
+
+  @Get("monthly-amounts")
+  @ApiOperation({ summary: "Quoted amount per month, status and currency of one year" })
+  async monthlyAmounts(
+    @Query("year", new ParseIntPipe({ optional: true })) year?: number,
+  ): Promise<{ firstYear: number; months: LicitationMonthlyAmount[] }> {
+    return this.licitationsService.monthlyAmounts(year ?? new Date().getFullYear());
   }
 
   @Get("next-internal-number")

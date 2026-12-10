@@ -18,6 +18,15 @@ import { PaginationDto } from "../shared/dto/pagination.dto";
 import { PaginatedResult } from "../shared/interfaces/paginated-result.interface";
 import { ERROR_MESSAGES } from "../shared/constants/error-messages.constants";
 
+/** Quoted amount (with IVA) of the licitations of one month, status and currency */
+export interface LicitationMonthlyAmount {
+  month: number;
+  status: LicitationStatus;
+  currency: string;
+  total: number;
+  count: number;
+}
+
 export interface LicitationDeleteImpact {
   quotations: Array<{ id: number; identifier: string; status: string }>;
   adjudications: number;
@@ -167,6 +176,29 @@ export class LicitationsService {
     const counts = Object.fromEntries(Object.values(LicitationStatus).map((s) => [s, 0])) as Record<LicitationStatus, number>;
     for (const { status, count } of rows) counts[status] = count;
     return counts;
+  }
+
+  /** Per month of the year (by start date), status and currency: the quotation total with IVA and how many licitations */
+  async monthlyAmounts(year: number): Promise<{ firstYear: number; months: LicitationMonthlyAmount[] }> {
+    const rows: Array<{ month: number; status: LicitationStatus; currency: string; total: string; count: number }> =
+      await this.licitationRepository.query(
+        `SELECT extract(month FROM l."startDate")::int AS month, l.status, qi.currency::text AS currency,
+                sum(qi."priceWithIVA" * qi.quantity) AS total, count(DISTINCT l.id)::int AS count
+           FROM licitations l
+           JOIN quotations q ON q."licitationId" = l.id
+           JOIN quotation_items qi ON qi."quotationId" = q.id
+          WHERE extract(year FROM l."startDate") = $1 AND qi.currency IS NOT NULL
+          GROUP BY 1, 2, 3
+          ORDER BY 1`,
+        [year],
+      );
+    const [{ first }] = await this.licitationRepository.query(
+      `SELECT min(extract(year FROM "startDate"))::int AS first FROM licitations`,
+    );
+    return {
+      firstYear: first ?? year,
+      months: rows.map((r) => ({ ...r, total: Math.round(Number(r.total) * 100) / 100 })),
+    };
   }
 
   async findAll(paginationDto: PaginationDto): Promise<PaginatedResult<Licitation>> {
