@@ -103,14 +103,18 @@ export class BillingService implements OnModuleInit {
       throw error;
     }
 
-    // The PDF and the XML of the same document (or a re-export) count as the same document
+    // The PDF and the XML of the same document (or a re-export) count as the same document.
+    // An e-Factura and an e-Ticket keep separate numbering, so A27 of each are different documents.
     if (parsed.number) {
-      const sameDocument = await this.repository
+      const query = this.repository
         .createQueryBuilder("doc")
         .where("doc.type = :type", { type: parsed.type })
         .andWhere("doc.number = :number", { number: parsed.number })
-        .andWhere("doc.series IS NOT DISTINCT FROM :series", { series: parsed.series })
-        .getOne();
+        .andWhere("doc.series IS NOT DISTINCT FROM :series", { series: parsed.series });
+      if (parsed.cfeType) {
+        query.andWhere('(doc."cfeType" IS NULL OR doc."cfeType" = :cfeType)', { cfeType: parsed.cfeType });
+      }
+      const sameDocument = await query.getOne();
       if (sameDocument) return { status: "duplicate", document: sameDocument };
     }
 
@@ -176,7 +180,7 @@ export class BillingService implements OnModuleInit {
     const [{ duplicates }] = await this.dataSource.query(
       `SELECT COALESCE(SUM(n - 1), 0)::int AS duplicates FROM (
          SELECT count(*) AS n FROM billing_documents WHERE number IS NOT NULL
-          GROUP BY type, series, number HAVING count(*) > 1
+          GROUP BY type, "cfeType", series, number HAVING count(*) > 1
        ) repeated`,
     );
     return { processed: documents.length, fixed, stillNeedReview, duplicates, linkedClients };
