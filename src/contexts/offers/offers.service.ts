@@ -29,14 +29,16 @@ export class OffersService implements OnModuleInit {
     private readonly providerRepository: Repository<Provider>,
   ) {}
 
-  /** Adds the brand column in databases created before it (migrations are not run on deploy). */
+  /** Adds the brand and loadedBy columns in databases created before them (migrations are not run on deploy). */
   async onModuleInit(): Promise<void> {
     try {
       await this.offerRepository.query(
-        `ALTER TABLE "offers" ADD COLUMN IF NOT EXISTS "brand" character varying(100)`,
+        `ALTER TABLE "offers"
+           ADD COLUMN IF NOT EXISTS "brand" character varying(100),
+           ADD COLUMN IF NOT EXISTS "loadedBy" character varying(100)`,
       );
     } catch (error) {
-      this.logger.error("Could not ensure offer brand column", error instanceof Error ? error.stack : String(error));
+      this.logger.error("Could not ensure offer columns", error instanceof Error ? error.stack : String(error));
     }
   }
 
@@ -233,6 +235,7 @@ export class OffersService implements OnModuleInit {
       delivery: createOfferDto.delivery,
       origin: createOfferDto.origin,
       brand: createOfferDto.brand,
+      loadedBy: createOfferDto.loadedBy,
       quantity: createOfferDto.quantity,
       product,
       provider,

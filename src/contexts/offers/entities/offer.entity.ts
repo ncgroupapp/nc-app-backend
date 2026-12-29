@@ -45,6 +45,10 @@ export class Offer {
   @Column({ type: "varchar", length: 100, nullable: true })
   brand?: string;
 
+  /** Person who loaded the offer (empty in offers loaded before it was asked). */
+  @Column({ type: "varchar", length: 100, nullable: true })
+  loadedBy?: string;
+
   @Column({ type: "int" })
   quantity!: number;
 

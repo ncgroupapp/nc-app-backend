@@ -8,12 +8,28 @@ import {
   IsDateString,
   IsOptional,
   IsEnum,
+  IsIn,
   Min,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { Currency } from "@/contexts/shared/enums/currency.enum";
 
+/** People who load offers. Keep in sync with OFFER_LOADERS in the frontend. */
+export const OFFER_LOADERS = [
+  "NICOLAS CORNALINO",
+  "MIGUEL CORNALINO",
+  "GASTON MARIOTTINI",
+  "NICOLAS MARIOTTINI",
+] as const;
+
 export class CreateOfferDto {
+  @ApiProperty({
+    description: "Person who loads the offer",
+    enum: OFFER_LOADERS,
+  })
+  @IsIn(OFFER_LOADERS, { message: "Elegí quién carga la oferta" })
+  loadedBy!: string;
+
   @ApiProperty({
     description: "Offer name (Compra Directa)",
     example: "Compra Directa 2024-001",

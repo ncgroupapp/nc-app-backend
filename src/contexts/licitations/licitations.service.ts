@@ -48,6 +48,8 @@ export interface CostComparisonOffer {
   /** Delivery time in days. */
   delivery: number;
   origin: string | null;
+  /** Person who loaded the offer (null in older offers). */
+  loadedBy: string | null;
 }
 
 export interface CostComparisonProduct {
@@ -385,7 +387,8 @@ export class LicitationsService {
       await this.licitationRepository.query(
         `SELECT p.id AS "productId", p.name, p.code, p.brand AS "productBrand", lp.quantity,
                 o.id AS "offerId", o."providerId", pr.name AS "providerName", o.brand,
-                o.currency, o.price::float AS price, o.iva::float AS iva, o.delivery, o.origin
+                o.currency, o.price::float AS price, o.iva::float AS iva, o.delivery, o.origin,
+                o."loadedBy"
            FROM licitation_products lp
            JOIN products p ON p.id = lp."productId"
            LEFT JOIN offers o ON o."productId" = p.id
