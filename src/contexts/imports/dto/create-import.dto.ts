@@ -95,50 +95,113 @@ export class CreateImportDto {
   insuranceUsd!: number;
 
   // Cost Structure B: Tributos Oficiales Exentos de IVA (Rates)
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  advanceVatRate!: number;
+  advanceVat?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  transitGuideRate!: number;
+  advanceVatRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  imaduniRate!: number;
+  transitGuide?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  vatRate!: number;
+  transitGuideRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  surchargeRate!: number;
+  imaduni?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  consularFeesRate!: number;
+  imaduniRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  tcuRate!: number;
+  vat?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  auriStampsRate!: number;
+  vatRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  tsaRate!: number;
+  surcharge?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  surchargeRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  consularFees?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  consularFeesRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  tcu?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  tcuRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  auriStamps?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  auriStampsRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  tsa?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  tsaRate?: number;
 
   @ApiProperty()
   @IsNumber()
@@ -151,33 +214,75 @@ export class CreateImportDto {
   otherExemptPayments?: Record<string, number>;
 
   // Cost Structure D: Pagos Gravados de IVA (Rates)
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  dispatchExpensesRate!: number;
+  dispatchExpenses?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  customsSurchargeRate!: number;
+  dispatchExpensesRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  feesRate!: number;
+  customsSurcharge?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  externalFreightRate!: number;
+  customsSurchargeRate?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  insuranceTaxRate!: number;
+  fees?: number;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  internalFreightRate!: number;
+  feesRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  externalFreight?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  externalFreightRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  insuranceTax?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  insuranceTaxRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  internalFreight?: number;
+
+  @ApiPropertyOptional({ description: 'Porcentaje del CIF; se usa solo si no viene el importe' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  internalFreightRate?: number;
 }

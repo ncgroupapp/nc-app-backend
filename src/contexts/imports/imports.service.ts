@@ -11,6 +11,30 @@ import { PaginatedResult } from "../shared/interfaces/paginated-result.interface
 import { ERROR_MESSAGES } from "../shared/constants/error-messages.constants";
 import { FilterImportsDto } from './dto/filter-imports.dto';
 
+const EXEMPT_KEYS = [
+  'advanceVat',
+  'transitGuide',
+  'imaduni',
+  'vat',
+  'surcharge',
+  'consularFees',
+  'tcu',
+  'auriStamps',
+  'tsa',
+] as const;
+const TAXED_KEYS = [
+  'dispatchExpenses',
+  'customsSurcharge',
+  'fees',
+  'externalFreight',
+  'insuranceTax',
+  'internalFreight',
+] as const;
+const COST_KEYS = [...EXEMPT_KEYS, ...TAXED_KEYS] as const;
+type CostKey = (typeof COST_KEYS)[number];
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
 @Injectable()
 export class ImportsService {
   constructor(
@@ -48,7 +72,7 @@ export class ImportsService {
       newImport.licitations = licitations;
     }
 
-    this.calculateCosts(newImport);
+    this.calculateCosts(newImport, importData);
 
     return this.importRepository.save(newImport);
   }
@@ -145,7 +169,7 @@ export class ImportsService {
     }
 
     Object.assign(importEntity, updateData);
-    this.calculateCosts(importEntity);
+    this.calculateCosts(importEntity, updateData);
 
     return this.importRepository.save(importEntity);
   }
@@ -155,68 +179,47 @@ export class ImportsService {
     await this.importRepository.remove(importEntity);
   }
 
-  private calculateCosts(importEntity: Import) {
-    // A. Base Costs
-    // CIF = FOB + Freight + Insurance (using USD values as base)
-    importEntity.cif = Number(importEntity.fobUsd) + Number(importEntity.freightUsd) + Number(importEntity.insuranceUsd);
+  async setClosed(id: number, closed: boolean): Promise<Import> {
+    const importEntity = await this.findOne(id);
+    const closedAt = closed ? (importEntity.closedAt ?? new Date()) : null;
+    await this.importRepository.update(id, { closedAt });
+    return this.findOne(id);
+  }
 
-    // B. Tributos Oficiales Exentos de IVA
-    // Calculated as percentage of CIF
-    const cif = importEntity.cif;
-    
-    importEntity.advanceVat = cif * (importEntity.advanceVatRate / 100);
-    importEntity.transitGuide = cif * (importEntity.transitGuideRate / 100);
-    importEntity.imaduni = cif * (importEntity.imaduniRate / 100);
-    importEntity.vat = cif * (importEntity.vatRate / 100);
-    importEntity.surcharge = cif * (importEntity.surchargeRate / 100);
-    importEntity.consularFees = cif * (importEntity.consularFeesRate / 100);
-    importEntity.tcu = cif * (importEntity.tcuRate / 100);
-    importEntity.auriStamps = cif * (importEntity.auriStampsRate / 100);
-    importEntity.tsa = cif * (importEntity.tsaRate / 100);
-    
-    // Sum of B
-    importEntity.subtotalA = 
-      importEntity.advanceVat +
-      importEntity.transitGuide +
-      importEntity.imaduni +
-      importEntity.vat +
-      importEntity.surcharge +
-      importEntity.consularFees +
-      importEntity.tcu +
-      importEntity.auriStamps +
-      importEntity.tsa +
-      Number(importEntity.bankCharges);
+  /**
+   * Costs are loaded as amounts. A percentage of the CIF is used only when the request brings
+   * the rate without its amount; costs the request does not mention keep their stored amount.
+   */
+  private calculateCosts(importEntity: Import, input: Partial<CreateImportDto>) {
+    const cif = Number(importEntity.fobUsd) + Number(importEntity.freightUsd) + Number(importEntity.insuranceUsd);
+    importEntity.cif = cif;
 
-    // C. Otros Pagos Exentos de IVA
-    let otherPaymentsSum = 0;
-    if (importEntity.otherExemptPayments) {
-      for (const key in importEntity.otherExemptPayments) {
-        otherPaymentsSum += Number(importEntity.otherExemptPayments[key]);
+    for (const key of COST_KEYS) {
+      const rateKey = `${key}Rate` as const;
+      const amount = input[key];
+      const rate = input[rateKey];
+      if (amount !== undefined) {
+        importEntity[key] = amount;
+        // Informative only; the column holds up to 999.99
+        importEntity[rateKey] = cif > 0 ? Math.min(999.99, round2((amount / cif) * 100)) : 0;
+      } else if (rate !== undefined) {
+        importEntity[key] = round2(cif * (rate / 100));
       }
     }
-    importEntity.subtotalB = otherPaymentsSum;
 
-    // D. Pagos Gravados de IVA
-    // Calculated as percentage of CIF (Assumption)
-    importEntity.dispatchExpenses = cif * (importEntity.dispatchExpensesRate / 100);
-    importEntity.customsSurcharge = cif * (importEntity.customsSurchargeRate / 100);
-    importEntity.fees = cif * (importEntity.feesRate / 100);
-    importEntity.externalFreight = cif * (importEntity.externalFreightRate / 100);
-    importEntity.insuranceTax = cif * (importEntity.insuranceTaxRate / 100);
-    importEntity.internalFreight = cif * (importEntity.internalFreightRate / 100);
+    const sum = (keys: readonly CostKey[]) => keys.reduce((total, key) => total + Number(importEntity[key] ?? 0), 0);
 
-    // VAT Subject (IVA Gravados)
-    // Assuming 22% VAT on the sum of D items
-    const sumD = 
-      importEntity.dispatchExpenses +
-      importEntity.customsSurcharge +
-      importEntity.fees +
-      importEntity.externalFreight +
-      importEntity.insuranceTax +
-      importEntity.internalFreight;
-    
-    importEntity.vatSubject = sumD * 0.22; // Assuming 22% VAT
+    // B. Tributos Oficiales Exentos de IVA
+    importEntity.subtotalA = round2(sum(EXEMPT_KEYS) + Number(importEntity.bankCharges ?? 0));
 
-    importEntity.subtotalC = sumD + importEntity.vatSubject;
+    // C. Otros Pagos Exentos de IVA
+    importEntity.subtotalB = round2(
+      Object.values(importEntity.otherExemptPayments ?? {}).reduce((total, value) => total + Number(value), 0),
+    );
+
+    // D. Pagos Gravados de IVA (22%)
+    const taxed = sum(TAXED_KEYS);
+    importEntity.vatSubject = round2(taxed * 0.22);
+    importEntity.subtotalC = round2(taxed + importEntity.vatSubject);
   }
 }

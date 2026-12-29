@@ -204,6 +204,10 @@ export class Import {
   @Column('decimal', { precision: 12, scale: 2, default: 0 })
   subtotalC!: number;
 
+  /** Set when the folder is closed; a closed folder can still be edited or reopened */
+  @Column({ type: 'timestamptz', nullable: true })
+  closedAt!: Date | null;
+
   @CreateDateColumn()
   createdAt!: Date;
 
