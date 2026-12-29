@@ -130,6 +130,12 @@ export class ImportsController {
     return this.documentsService.remove(id, documentId);
   }
 
+  @Get('next-folder')
+  @ApiOperation({ summary: 'Número que le toca a la próxima carpeta' })
+  async nextFolder() {
+    return { folder: await this.importsService.nextFolder() };
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.importsService.findOne(+id);

@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { EntityManager, Repository, In } from 'typeorm';
 import { CreateImportDto } from './dto/create-import.dto';
 import { UpdateImportDto } from './dto/update-import.dto';
 import { Import } from './entities/import.entity';
@@ -9,6 +9,7 @@ import { Licitation } from '../licitations/entities/licitation.entity';
 import { Provider } from '../providers/entities/provider.entity';
 import { PaginatedResult } from "../shared/interfaces/paginated-result.interface";
 import { ERROR_MESSAGES } from "../shared/constants/error-messages.constants";
+import { todayInUruguay } from '../certificates/certificate-status';
 import { FilterImportsDto } from './dto/filter-imports.dto';
 
 const EXEMPT_KEYS = [
@@ -32,6 +33,13 @@ const TAXED_KEYS = [
 ] as const;
 const COST_KEYS = [...EXEMPT_KEYS, ...TAXED_KEYS] as const;
 type CostKey = (typeof COST_KEYS)[number];
+
+/** Serializes the numbering so two folders opened at once do not get the same number */
+const FOLDER_LOCK = 'imports.folder';
+
+/** The correlative numbering starts with folder 001/2027 */
+const FIRST_FOLDER_YEAR = 2027;
+const FOLDER_COMPANY = 'NC GROUP SAS';
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -74,7 +82,24 @@ export class ImportsService {
 
     this.calculateCosts(newImport, importData);
 
-    return this.importRepository.save(newImport);
+    return this.importRepository.manager.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [FOLDER_LOCK]);
+      newImport.folder = await this.nextFolder(manager);
+      return manager.save(Import, newImport);
+    });
+  }
+
+  /**
+   * "N° 001/2027 NC GROUP SAS": the highest number of the year + 1, starting again every year.
+   * Folders with other formats are ignored.
+   */
+  async nextFolder(manager: EntityManager = this.importRepository.manager): Promise<string> {
+    const year = Math.max(FIRST_FOLDER_YEAR, Number(todayInUruguay().slice(0, 4)));
+    const [row] = await manager.query(
+      'SELECT COALESCE(MAX(CAST(substring(folder FROM $1::text) AS integer)), 0) AS last FROM imports',
+      [`^N° (\\d{1,8})/${year} `],
+    );
+    return `N° ${String(Number(row.last) + 1).padStart(3, '0')}/${year} ${FOLDER_COMPANY}`;
   }
 
   async findAll(filters?: FilterImportsDto): Promise<PaginatedResult<Import>> {
@@ -113,7 +138,7 @@ export class ImportsService {
 
         if (filters.search) {
           queryBuilder.andWhere(
-            '(import.folder ILIKE :search OR import.transport ILIKE :search OR provider.name ILIKE :search)',
+            '(import.folder ILIKE :search OR import.brokerFolder ILIKE :search OR import.transport ILIKE :search OR provider.name ILIKE :search)',
             { search: `%${filters.search}%` },
           );
         }
@@ -175,8 +200,14 @@ export class ImportsService {
   }
 
   async remove(id: number): Promise<void> {
-    const importEntity = await this.findOne(id);
-    await this.importRepository.remove(importEntity);
+    await this.findOne(id);
+    await this.importRepository.manager.transaction(async (manager) => {
+      // Only the links are deleted; the products and licitations stay
+      await manager.query('DELETE FROM import_products WHERE "importId" = $1', [id]);
+      await manager.query('DELETE FROM import_licitations WHERE "importId" = $1', [id]);
+      // Its PDFs go with it (ON DELETE CASCADE)
+      await manager.delete(Import, id);
+    });
   }
 
   async setClosed(id: number, closed: boolean): Promise<Import> {

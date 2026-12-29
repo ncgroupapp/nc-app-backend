@@ -18,8 +18,13 @@ export class Import {
   @PrimaryGeneratedColumn()
   id!: number;
 
+  /** Correlative number given on creation: N° 001/2027 NC GROUP SAS */
   @Column()
   folder!: string;
+
+  /** Number the customs broker gives to the same import */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  brokerFolder?: string | null;
 
   @ManyToOne(() => Provider, { nullable: false })
   @JoinColumn({ name: 'providerId' })

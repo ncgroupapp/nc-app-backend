@@ -9,6 +9,7 @@ export const MAX_IMPORT_DOCUMENT_SIZE = 15 * 1024 * 1024;
 /** Migrations are not run on deploy, so the schema is ensured on startup. */
 const ENSURE_SCHEMA_SQL = `
   ALTER TABLE "imports" ADD COLUMN IF NOT EXISTS "closedAt" TIMESTAMPTZ;
+  ALTER TABLE "imports" ADD COLUMN IF NOT EXISTS "brokerFolder" character varying(50);
   CREATE TABLE IF NOT EXISTS "import_documents" (
     "id" SERIAL PRIMARY KEY,
     "importId" integer NOT NULL REFERENCES "imports"("id") ON DELETE CASCADE,

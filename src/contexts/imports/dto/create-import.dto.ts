@@ -1,12 +1,19 @@
-import { IsString, IsNotEmpty, IsOptional, IsNumber, IsDateString, IsEnum, IsArray, Min } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsNumber, IsDateString, IsEnum, IsArray, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
 export class CreateImportDto {
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Al crear se ignora: el número es correlativo' })
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
   folder?: string;
+
+  @ApiPropertyOptional({ description: 'Número de carpeta del despachante' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  brokerFolder?: string;
 
   @ApiProperty()
   @IsNumber()
