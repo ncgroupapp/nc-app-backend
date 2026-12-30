@@ -232,7 +232,7 @@ export class BanksService implements OnModuleInit {
       if (!row.movementId) {
         await manager.query(
           `INSERT INTO bank_movements ("accountId", "conceptId", status, direction, date, operation, detail, voucher, amount, "collectionId", profit)
-           VALUES ($1, $2, 'realizado', 'entrada', $3, 'Transferencia', $4, $5, $6, $7, $8) ON CONFLICT ("collectionId") DO NOTHING`,
+           VALUES ($1, $2, 'realizado', 'entrada', $3, 'Transferencia de plaza', $4, $5, $6, $7, $8) ON CONFLICT ("collectionId") DO NOTHING`,
           [
             row.accountId,
             concept.id,
