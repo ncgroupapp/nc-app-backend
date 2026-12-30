@@ -1,6 +1,4 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
-import { readFileSync } from "fs";
-import { join } from "path";
 import PDFDocument from "pdfkit";
 import { DataSource, EntityManager } from "typeorm";
 import { BanksService } from "../banks/banks.service";
@@ -8,6 +6,7 @@ import { CollectionTotals, PROFIT_PARTNERS, collectionTotals, renderCollectionPd
 import { CREATE_COLLECTIONS_TABLES_SQL } from "./collections.table";
 import { ClientKind, clientKind } from "./client-kind";
 import { NET_SQL } from "./invoice-net";
+import { loadPdfLogo } from "./pdf-logo";
 import { PendingInvoicesDto, SaveCollectionDto, UpdateCollectionDto } from "./dto/collection.dto";
 
 export interface CollectionInvoice {
@@ -58,7 +57,6 @@ const INVOICE_COLUMNS = `
 @Injectable()
 export class CollectionsService implements OnModuleInit {
   private readonly logger = new Logger(CollectionsService.name);
-  private logo: Buffer | null | undefined;
 
   constructor(
     private readonly dataSource: DataSource,
@@ -218,7 +216,7 @@ export class CollectionsService implements OnModuleInit {
           purchaseTax: c.purchaseTax,
           notes: c.notes,
         },
-        { logo: this.loadLogo() },
+        { logo: loadPdfLogo() },
       );
       doc.end();
     });
@@ -294,24 +292,5 @@ export class CollectionsService implements OnModuleInit {
       [collectionId],
     );
     await manager.query(`DELETE FROM collection_invoices WHERE "collectionId" = $1`, [collectionId]);
-  }
-
-  private loadLogo(): Buffer | null {
-    if (this.logo !== undefined) return this.logo;
-    const paths = [
-      join(process.cwd(), "assets", "logo.png"),
-      join(__dirname, "..", "..", "..", "assets", "logo.png"),
-      join(process.cwd(), "dist", "assets", "logo.png"),
-    ];
-    this.logo = null;
-    for (const path of paths) {
-      try {
-        this.logo = readFileSync(path);
-        break;
-      } catch {
-        continue;
-      }
-    }
-    return this.logo;
   }
 }

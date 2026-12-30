@@ -8,12 +8,15 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseInterceptors,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import type { FastifyReply } from "fastify";
 import { TransformInterceptor } from "../shared/interceptors/transform.interceptor";
 import { BanksService } from "./banks.service";
 import {
+  BankStatementPdfDto,
   BankSummaryDto,
   SaveBankCategoryDto,
   SaveBankMovementDto,
@@ -47,6 +50,24 @@ export class BanksController {
   @ApiOperation({ summary: "Estado de cuenta con saldo y previsiones" })
   statement(@Param("id", ParseIntPipe) id: number) {
     return this.banksService.statement(id);
+  }
+
+  @Get("accounts/:id/pdf")
+  @ApiOperation({
+    summary: "Resumen de cuenta en PDF, entero o entre dos fechas",
+  })
+  async statementPdf(
+    @Param("id", ParseIntPipe) id: number,
+    @Query() query: BankStatementPdfDto,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const file = await this.banksService.statementPdf(id, query);
+    reply.header("Content-Type", "application/pdf");
+    reply.header(
+      "Content-Disposition",
+      `attachment; filename="${encodeURIComponent(file.fileName)}"`,
+    );
+    reply.send(file.data);
   }
 
   @Patch("accounts/:id")

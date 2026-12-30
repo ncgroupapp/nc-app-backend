@@ -1,13 +1,13 @@
 import type PDFKit from "pdfkit";
 
 // NC Group logo colors, same as the quotation PDF
-const NAVY = "#1E2846";
-const BLUE = "#0A6EB4";
+export const NAVY = "#1E2846";
+export const BLUE = "#0A6EB4";
 const CYAN = "#50D2DC";
-const INK = "#1F2633";
-const MUTED = "#6B7385";
-const LINE = "#D5DBE5";
-const SOFT = "#F3F6FA";
+export const INK = "#1F2633";
+export const MUTED = "#6B7385";
+export const LINE = "#D5DBE5";
+export const SOFT = "#F3F6FA";
 const GREEN = "#2F6B12";
 const GREEN_BG = "#EAF3DE";
 const AMBER = "#7A4A08";
@@ -15,7 +15,7 @@ const AMBER_BG = "#FAEEDA";
 const BLUE_BG = "#E6F1FB";
 
 const MARGIN = 40;
-const COMPANY = { name: "NC GROUP SAS", rut: "190323070010" };
+export const COMPANY = { name: "NC GROUP SAS", rut: "190323070010" };
 
 /** Partners and their share of the profit of every collection (must add up to 100) */
 export const PROFIT_PARTNERS: ReadonlyArray<{ name: string; share: number }> = [
@@ -99,13 +99,13 @@ export function collectionTotals(data: Pick<CollectionPdfData, "invoices" | "cos
   };
 }
 
-const money = (value: number) =>
+export const money = (value: number) =>
   value.toLocaleString("es-UY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (value: number | null) =>
   value === null ? "—" : `${value.toLocaleString("es-UY", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`;
-const day = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "—");
+export const day = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "—");
 
-function gradientBar(doc: PDFKit.PDFDocument, x: number, y: number, width: number, height: number): void {
+export function gradientBar(doc: PDFKit.PDFDocument, x: number, y: number, width: number, height: number): void {
   const gradient = doc.linearGradient(x, y, x + width, y);
   gradient.stop(0, CYAN).stop(0.45, BLUE).stop(1, NAVY);
   doc.rect(x, y, width, height).fill(gradient);

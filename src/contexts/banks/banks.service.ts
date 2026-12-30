@@ -4,9 +4,12 @@ import {
   NotFoundException,
   OnModuleInit,
 } from "@nestjs/common";
+import PDFDocument from "pdfkit";
 import { DataSource, EntityManager } from "typeorm";
 import { splitProfit } from "../collections/collection-pdf.template";
 import { ClientKind, clientKind } from "../collections/client-kind";
+import { renderStatementPdf } from "./statement-pdf.template";
+import { loadPdfLogo } from "../collections/pdf-logo";
 import { NET_SQL } from "../collections/invoice-net";
 import {
   BANK_ACCOUNTS_SEED,
@@ -405,6 +408,56 @@ export class BanksService implements OnModuleInit {
       toCollect: total("entrada"),
       projected: forecast.balance,
     };
+  }
+
+  /** Statement of an account to download; without dates, from its opening balance until today */
+  async statementPdf(
+    id: number,
+    period: { from?: string; to?: string },
+  ): Promise<{ fileName: string; data: Buffer }> {
+    const { account, movements } = await this.statement(id);
+    const today = new Date().toLocaleDateString("en-CA", {
+      timeZone: "America/Montevideo",
+    });
+    const from = period.from ?? account.openingDate;
+    const to =
+      period.to ?? [today, from, movements.at(-1)?.date ?? ""].sort().at(-1)!;
+    if (from > to)
+      throw new BadRequestException(
+        "La fecha desde es posterior a la fecha hasta",
+      );
+    const opening =
+      movements.filter(m => m.date! < from).at(-1)?.balance ??
+      account.openingBalance;
+    const rows = movements.filter(m => m.date! >= from && m.date! <= to);
+    const data = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({
+        size: "A4",
+        layout: "landscape",
+        bufferPages: true,
+        margins: { top: 36, bottom: 20, left: 40, right: 40 },
+        info: { Title: `Resumen ${account.name}`, Author: "NC Group SAS" },
+      });
+      const chunks: Buffer[] = [];
+      doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+      doc.on("end", () => resolve(Buffer.concat(chunks)));
+      doc.on("error", reject);
+      renderStatementPdf(
+        doc,
+        {
+          accountName: account.name,
+          currency: account.currency,
+          from,
+          to,
+          opening,
+          closing: rows.at(-1)?.balance ?? opening,
+          movements: rows,
+        },
+        { logo: loadPdfLogo() },
+      );
+      doc.end();
+    });
+    return { fileName: `Resumen ${account.name} ${from} a ${to}.pdf`, data };
   }
 
   /** Money out of each account in the month, by category and concept, each in its account's currency */

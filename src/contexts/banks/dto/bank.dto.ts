@@ -132,6 +132,22 @@ export class SaveBankCategoryDto {
   concepts!: string[];
 }
 
+export class BankStatementPdfDto {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: "La fecha tiene que ser AAAA-MM-DD",
+  })
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: "La fecha tiene que ser AAAA-MM-DD",
+  })
+  @IsDateString()
+  to?: string;
+}
+
 export class BankSummaryDto {
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
     message: "El mes tiene que ser AAAA-MM",
