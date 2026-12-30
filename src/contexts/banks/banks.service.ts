@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 import { splitProfit } from "../collections/collection-pdf.template";
+import { ClientKind, clientKind } from "../collections/client-kind";
 import { NET_SQL } from "../collections/invoice-net";
 import {
   BANK_ACCOUNTS_SEED,
@@ -40,6 +41,19 @@ export interface BankCategory {
   concepts: Array<{ id: number; name: string }>;
 }
 
+/** The collection a movement comes from: who paid and which invoices */
+export interface BankCollection {
+  number: string;
+  clientName: string;
+  clientKind: ClientKind;
+  invoices: Array<{
+    label: string;
+    issueDate: string | null;
+    currency: string;
+    total: number;
+  }>;
+}
+
 export interface BankMovement {
   id: number;
   accountId: number;
@@ -62,6 +76,8 @@ export interface BankMovement {
   collectionId: number | null;
   /** Profit of the collection, in the account currency, and what each partner gets of it */
   profit: number | null;
+  /** Also set in the personal accounts, for their part of a collection */
+  collection: BankCollection | null;
   partners: Array<{ name: string; share: number; amount: number }>;
   shares: BankShareDto[];
 }
@@ -83,8 +99,19 @@ export function withBalance<
   return { items, balance };
 }
 
-const withPartners = (row: BankMovement): BankMovement => ({
+type BankMovementRow = Omit<BankMovement, "collection" | "partners"> & {
+  collection:
+    | (Omit<BankCollection, "clientKind"> & { clientRut: string | null })
+    | null;
+};
+const toMovement = ({ collection, ...row }: BankMovementRow): BankMovement => ({
   ...row,
+  collection: collection && {
+    number: collection.number,
+    clientName: collection.clientName,
+    clientKind: clientKind(collection.clientName, collection.clientRut),
+    invoices: collection.invoices,
+  },
   partners: row.profit === null ? [] : splitProfit(row.profit),
 });
 /** What a personal account gets of a profit, in dollars; its name is "CUENTA " and the partner's */
@@ -106,6 +133,15 @@ const MOVEMENT_SQL = `
     to_char(m.date, 'YYYY-MM-DD') AS date, to_char(m."dueDate", 'YYYY-MM-DD') AS "dueDate",
     m.operation, m.detail, m.voucher, m.amount::float AS amount, m."amountUyu"::float AS "amountUyu",
     m."exchangeRate"::float AS "exchangeRate", m."parentId", m."collectionId", m.profit::float AS profit,
+    (SELECT json_build_object(
+        'number', 'CB-' || lpad(col.id::text, 4, '0'),
+        'clientName', trim(COALESCE(cl.name, col."clientName", 'Sin cliente')),
+        'clientRut', col."clientRut",
+        'invoices', COALESCE((SELECT json_agg(json_build_object('label', concat_ws('-', NULLIF(d.series, ''), d.number),
+              'issueDate', to_char(d."issueDate", 'YYYY-MM-DD'), 'currency', col.currency, 'total', COALESCE(d.total, 0)::float) ORDER BY d."issueDate", d.id)
+            FROM collection_invoices ci JOIN billing_documents d ON d.id = ci."billingDocumentId" WHERE ci."collectionId" = col.id), '[]'))
+      FROM collections col LEFT JOIN clients cl ON cl.id = col."clientId"
+      WHERE col.id = COALESCE(m."collectionId", (SELECT p."collectionId" FROM bank_movements p WHERE p.id = m."parentId"))) AS collection,
     COALESCE((SELECT json_agg(json_build_object('accountId', s."accountId", 'direction', s.direction, 'amount', s.amount::float) ORDER BY s.id)
       FROM bank_movements s WHERE s."parentId" = m.id), '[]') AS shares
   FROM bank_movements m
@@ -351,7 +387,7 @@ export class BanksService implements OnModuleInit {
     ]);
     const movements = withBalance(
       account.openingBalance,
-      (done as BankMovement[]).map(withPartners),
+      (done as BankMovementRow[]).map(toMovement),
     );
     const forecast = withBalance(movements.balance, pending as BankMovement[]);
     const total = (direction: string) =>
@@ -608,7 +644,7 @@ export class BanksService implements OnModuleInit {
       [id],
     );
     if (!row) throw new NotFoundException("No existe ese movimiento");
-    return withPartners(row);
+    return toMovement(row);
   }
 
   /** Checks the movement against its account and returns the column values in insert order */

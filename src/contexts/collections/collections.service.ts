@@ -6,6 +6,7 @@ import { DataSource, EntityManager } from "typeorm";
 import { BanksService } from "../banks/banks.service";
 import { CollectionTotals, PROFIT_PARTNERS, collectionTotals, renderCollectionPdf } from "./collection-pdf.template";
 import { CREATE_COLLECTIONS_TABLES_SQL } from "./collections.table";
+import { ClientKind, clientKind } from "./client-kind";
 import { NET_SQL } from "./invoice-net";
 import { PendingInvoicesDto, SaveCollectionDto, UpdateCollectionDto } from "./dto/collection.dto";
 
@@ -22,8 +23,6 @@ export interface CollectionInvoice {
   clientName: string | null;
   clientRut: string | null;
 }
-
-export type ClientKind = "publico" | "privado";
 
 export interface CollectionView {
   id: number;
@@ -55,17 +54,6 @@ const INVOICE_COLUMNS = `
   (COALESCE(d.total, 0) - ${NET_SQL})::float AS tax,
   COALESCE(d.total, 0)::float AS total
 `;
-
-/** Public bodies: by name, or by the RUT prefix the state agencies use */
-const PUBLIC_NAME =
-  /\b(INTENDENCIA|MINISTERIO|DIRECCION NACIONAL|ADMINISTRACION NACIONAL|ASSE|HOSPITAL|UTE|ANCAP|OSE|ANTEL|JUNTA|BOMBEROS|INSTITUTO NACIONAL|UNIVERSIDAD DE LA REPUBLICA|PODER|MUNICIPIO|ARMADA|EJERCITO|FUERZA AEREA|POLICIA|BANCO DE LA REPUBLICA|BANCO DE PREVISION|BANCO DE SEGUROS|INAU|INISA|CORREO|PRESIDENCIA|PARLAMENTO|FISCALIA)\b/;
-
-export function clientKind(name: string | null, rut: string | null): ClientKind {
-  const plain = (name ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
-  if (PUBLIC_NAME.test(plain)) return "publico";
-  if (rut && /^21\d{10}$/.test(rut.replace(/\D/g, ""))) return "publico";
-  return "privado";
-}
 
 @Injectable()
 export class CollectionsService implements OnModuleInit {
