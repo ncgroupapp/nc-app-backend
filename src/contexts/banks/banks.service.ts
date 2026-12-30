@@ -56,6 +56,8 @@ export interface BankMovement {
   exchangeRate: number | null;
   /** Set when it was added from a company account: it is changed there */
   parentId: number | null;
+  /** Set when it comes from Cobranzas: date, client and amount are changed there */
+  collectionId: number | null;
   shares: BankShareDto[];
 }
 
@@ -81,7 +83,7 @@ const MOVEMENT_SQL = `
   SELECT m.id, m."accountId", m."conceptId", c.name AS concept, g.name AS category, m.status, m.direction,
     to_char(m.date, 'YYYY-MM-DD') AS date, to_char(m."dueDate", 'YYYY-MM-DD') AS "dueDate",
     m.operation, m.detail, m.voucher, m.amount::float AS amount, m."amountUyu"::float AS "amountUyu",
-    m."exchangeRate"::float AS "exchangeRate", m."parentId",
+    m."exchangeRate"::float AS "exchangeRate", m."parentId", m."collectionId",
     COALESCE((SELECT json_agg(json_build_object('accountId', s."accountId", 'direction', s.direction, 'amount', s.amount::float) ORDER BY s.id)
       FROM bank_movements s WHERE s."parentId" = m.id), '[]') AS shares
   FROM bank_movements m
@@ -121,6 +123,155 @@ export class BanksService implements OnModuleInit {
         }
       }
     });
+  }
+
+  /**
+   * Every collection registered in Cobranzas is money in of the company account in its currency. Makes the bank
+   * movements match the collections; those dated before the opening balance are already part of it.
+   */
+  async syncCollections(manager: EntityManager): Promise<void> {
+    const [{ ready }] = await manager.query(
+      `SELECT to_regclass('collections') IS NOT NULL AND to_regclass('bank_movements') IS NOT NULL AS ready`,
+    );
+    if (!ready) return;
+    const [concept] = await manager.query(
+      `SELECT id FROM bank_concepts WHERE lower(name) = 'cobro a cliente' ORDER BY id LIMIT 1`,
+    );
+    if (!concept) return;
+
+    const source = `
+      SELECT col.id, a.id AS "accountId", a.currency, to_char(col."date", 'YYYY-MM-DD') AS date, col."amountReceived"::float AS amount,
+        left(trim(COALESCE(cl.name, col."clientName", 'Sin cliente')), 200) AS detail
+      FROM collections col
+      JOIN bank_accounts a ON a.kind = 'empresa' AND a.currency = col.currency AND col."date" >= a."openingDate"
+      LEFT JOIN clients cl ON cl.id = col."clientId"
+      WHERE col."amountReceived" > 0`;
+    await manager.query(
+      `DELETE FROM bank_movements WHERE "collectionId" IS NOT NULL AND "collectionId" NOT IN (SELECT id FROM (${source}) s)`,
+    );
+    const changed: Array<{
+      id: number;
+      accountId: number;
+      currency: string;
+      date: string;
+      amount: number;
+      detail: string;
+      movementId: number | null;
+      oldAccountId: number | null;
+      oldAmount: number | null;
+      exchangeRate: number | null;
+    }> = await manager.query(
+      `SELECT s.*, m.id AS "movementId", m."accountId" AS "oldAccountId", m.amount::float AS "oldAmount", m."exchangeRate"::float AS "exchangeRate"
+       FROM (${source}) s LEFT JOIN bank_movements m ON m."collectionId" = s.id
+       WHERE m.id IS NULL OR m."accountId" <> s."accountId" OR m.date <> s.date::date OR m.amount::float <> s.amount OR m.detail IS DISTINCT FROM s.detail
+       ORDER BY s.id`,
+    );
+    for (const row of changed) {
+      if (!row.movementId) {
+        await manager.query(
+          `INSERT INTO bank_movements ("accountId", "conceptId", status, direction, date, operation, detail, voucher, amount, "collectionId")
+           VALUES ($1, $2, 'realizado', 'entrada', $3, 'Transferencia', $4, $5, $6, $7) ON CONFLICT ("collectionId") DO NOTHING`,
+          [
+            row.accountId,
+            concept.id,
+            row.date,
+            row.detail,
+            `CB-${String(row.id).padStart(4, "0")}`,
+            row.amount,
+            row.id,
+          ],
+        );
+        await this.splitCollection(manager, row.id);
+        continue;
+      }
+      const sameAccount = row.accountId === row.oldAccountId;
+      await manager.query(
+        `UPDATE bank_movements SET "accountId" = $2, date = $3, detail = $4, amount = $5, "exchangeRate" = $6 WHERE id = $1`,
+        [
+          row.movementId,
+          row.accountId,
+          row.date,
+          row.detail,
+          row.amount,
+          sameAccount ? row.exchangeRate : null,
+        ],
+      );
+      if (!sameAccount) {
+        // The shares were worked out in the other currency
+        await manager.query(
+          `DELETE FROM bank_movements WHERE "parentId" = $1`,
+          [row.movementId],
+        );
+        await this.splitCollection(manager, row.id);
+        continue;
+      }
+      const rate = row.currency === "UYU" ? row.exchangeRate : 1;
+      const shares: Array<{ id: number; amount: number; percent: number }> =
+        await manager.query(
+          `SELECT s.id, s.amount::float AS amount, a.share::float AS percent
+         FROM bank_movements s JOIN bank_accounts a ON a.id = s."accountId" WHERE s."parentId" = $1`,
+          [row.movementId],
+        );
+      for (const share of shares) {
+        const part = (total: number) =>
+          rate ? round2((round2(total / rate) * share.percent) / 100) : 0;
+        // An amount typed by hand is kept; the percentage follows the new total
+        const amount =
+          share.amount === part(row.oldAmount!)
+            ? part(row.amount)
+            : share.amount;
+        await manager.query(
+          `UPDATE bank_movements SET date = $2, detail = $3, amount = $4 WHERE id = $1`,
+          [share.id, row.date, row.detail, amount || share.amount],
+        );
+      }
+    }
+  }
+
+  /** Gives each personal account its percentage of a collection; afterwards it can be changed from the company account */
+  private async splitCollection(
+    manager: EntityManager,
+    collectionId: number,
+  ): Promise<void> {
+    const [parent] = await manager.query(
+      `SELECT m.id, m.amount::float AS amount, a.currency FROM bank_movements m JOIN bank_accounts a ON a.id = m."accountId"
+       WHERE m."collectionId" = $1`,
+      [collectionId],
+    );
+    let rate: number | null = 1;
+    if (parent.currency === "UYU") {
+      // Personal accounts are in dollars: same fixed rate as Rentabilidad; without one it is split by hand
+      const [{ ready }] = await manager.query(
+        `SELECT to_regclass('profitability_settings') IS NOT NULL AS ready`,
+      );
+      const [settings] = ready
+        ? await manager.query(
+            `SELECT "exchangeRate"::float AS rate FROM profitability_settings WHERE id = 1`,
+          )
+        : [];
+      rate = settings?.rate || null;
+      if (!rate) return;
+      await manager.query(
+        `UPDATE bank_movements SET "exchangeRate" = $2 WHERE id = $1`,
+        [parent.id, rate],
+      );
+    }
+    const accounts: Array<{ id: number; share: number }> = await manager.query(
+      `SELECT a.id, a.share::float AS share FROM bank_accounts a JOIN bank_movements m ON m.id = $1
+       WHERE a.kind = 'personal' AND a.share > 0 AND m.date >= a."openingDate" ORDER BY a.position`,
+      [parent.id],
+    );
+    for (const account of accounts) {
+      const amount = round2(
+        (round2(parent.amount / rate) * account.share) / 100,
+      );
+      if (amount <= 0) continue;
+      await manager.query(
+        `INSERT INTO bank_movements ("accountId", "conceptId", status, direction, date, operation, detail, voucher, amount, "parentId")
+         SELECT $2, "conceptId", status, direction, date, operation, detail, voucher, $3, id FROM bank_movements WHERE id = $1`,
+        [parent.id, account.id, amount],
+      );
+    }
   }
 
   /** Home: accounts without their balances, categories, and what is pending in the company accounts */
@@ -220,10 +371,13 @@ export class BanksService implements OnModuleInit {
         "Hay movimientos anteriores a esa fecha: el saldo inicial tiene que ser anterior a todos",
       );
     }
-    await this.dataSource.query(
-      `UPDATE bank_accounts SET "openingBalance" = $2, "openingDate" = $3 WHERE id = $1`,
-      [id, dto.openingBalance, openingDate],
-    );
+    await this.dataSource.transaction(async manager => {
+      await manager.query(
+        `UPDATE bank_accounts SET "openingBalance" = $2, "openingDate" = $3 WHERE id = $1`,
+        [id, dto.openingBalance, openingDate],
+      );
+      await this.syncCollections(manager);
+    });
     return this.account(id);
   }
 
@@ -275,7 +429,15 @@ export class BanksService implements OnModuleInit {
     const changes = Object.fromEntries(
       Object.entries(dto).filter(([, value]) => value !== undefined),
     );
-    const next = { ...current, ...changes };
+    // Of a collection only the category, the exchange rate and the shares are chosen here
+    const allowed = current.collectionId
+      ? Object.fromEntries(
+          Object.entries(changes).filter(([key]) =>
+            ["conceptId", "exchangeRate", "shares"].includes(key),
+          ),
+        )
+      : changes;
+    const next = { ...current, ...allowed };
     const values = await this.validated(next);
     const shares = await this.validatedShares(next);
     await this.dataSource.transaction(async manager => {
@@ -301,7 +463,12 @@ export class BanksService implements OnModuleInit {
   }
 
   async remove(id: number): Promise<{ id: number }> {
-    this.assertOwn(await this.movement(id));
+    const current = await this.movement(id);
+    this.assertOwn(current);
+    if (current.collectionId)
+      throw new BadRequestException(
+        "Este movimiento viene de Cobranzas: eliminá la cobranza desde ahí",
+      );
     await this.dataSource.query(`DELETE FROM bank_movements WHERE id = $1`, [
       id,
     ]);

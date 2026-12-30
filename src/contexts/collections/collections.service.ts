@@ -3,6 +3,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import PDFDocument from "pdfkit";
 import { DataSource, EntityManager } from "typeorm";
+import { BanksService } from "../banks/banks.service";
 import { CollectionTotals, PROFIT_PARTNERS, collectionTotals, renderCollectionPdf } from "./collection-pdf.template";
 import { CREATE_COLLECTIONS_TABLES_SQL } from "./collections.table";
 import { PendingInvoicesDto, SaveCollectionDto, UpdateCollectionDto } from "./dto/collection.dto";
@@ -83,11 +84,15 @@ export class CollectionsService implements OnModuleInit {
   private readonly logger = new Logger(CollectionsService.name);
   private logo: Buffer | null | undefined;
 
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly banksService: BanksService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     try {
       await this.dataSource.query(CREATE_COLLECTIONS_TABLES_SQL);
+      await this.dataSource.transaction((manager) => this.banksService.syncCollections(manager));
     } catch (error) {
       this.logger.error("Could not ensure collections tables", error instanceof Error ? error.stack : String(error));
     }
@@ -148,6 +153,7 @@ export class CollectionsService implements OnModuleInit {
         ],
       );
       await this.linkInvoices(manager, id, dto.invoiceIds, dto.date);
+      await this.banksService.syncCollections(manager);
       return this.findOne(id, manager);
     });
   }
@@ -192,6 +198,7 @@ export class CollectionsService implements OnModuleInit {
           dto.notes !== undefined ? dto.notes?.trim() || null : current.notes,
         ],
       );
+      await this.banksService.syncCollections(manager);
       return this.findOne(id, manager);
     });
   }
@@ -202,6 +209,7 @@ export class CollectionsService implements OnModuleInit {
       await this.findOne(id, manager);
       await this.unlinkInvoices(manager, id);
       await manager.query(`DELETE FROM collections WHERE id = $1`, [id]);
+      await this.banksService.syncCollections(manager);
       return { id };
     });
   }

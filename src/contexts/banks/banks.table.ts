@@ -37,12 +37,14 @@ export const CREATE_BANKS_TABLES_SQL = `
     "amountUyu" numeric(14,2),
     "exchangeRate" numeric(10,4),
     "parentId" int REFERENCES bank_movements(id) ON DELETE CASCADE,
+    "collectionId" int,
     "createdAt" timestamptz NOT NULL DEFAULT now(),
     CHECK (status <> 'realizado' OR date IS NOT NULL),
     CHECK (status <> 'pendiente' OR "dueDate" IS NOT NULL)
   );
   CREATE INDEX IF NOT EXISTS "IDX_bank_movements_account" ON bank_movements ("accountId", status, date);
   CREATE INDEX IF NOT EXISTS "IDX_bank_movements_parent" ON bank_movements ("parentId");
+  CREATE UNIQUE INDEX IF NOT EXISTS "UQ_bank_movements_collection" ON bank_movements ("collectionId");
 `;
 
 /** "share" is the % of every company payment or collection that goes to a personal account.
