@@ -21,8 +21,8 @@ const COMPANY = { name: "NC GROUP SAS", rut: "190323070010" };
 export const PROFIT_PARTNERS: ReadonlyArray<{ name: string; share: number }> = [
   { name: "NICOLAS CORNALINO", share: 33 },
   { name: "MIGUEL CORNALINO", share: 25 },
-  { name: "GASTON MARIOTTINI", share: 25 },
-  { name: "NICOLAS MARIOTTINI", share: 17 },
+  { name: "GASTON MARIOTTINI", share: 23 },
+  { name: "NICOLAS MARIOTTINI", share: 19 },
 ];
 
 export interface CollectionPdfInvoice {
