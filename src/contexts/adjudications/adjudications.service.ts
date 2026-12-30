@@ -11,6 +11,9 @@ import { PaginationDto } from "../shared/dto/pagination.dto";
 import { PaginatedResult } from "../shared/interfaces/paginated-result.interface";
 import { Product } from '@/contexts/products/entities/product.entity';
 
+/** IVA básico de Uruguay (22%), el mismo que usan las cotizaciones */
+const IVA_FACTOR = 1.22;
+
 @Injectable()
 export class AdjudicationsService {
   constructor(
@@ -263,7 +266,7 @@ export class AdjudicationsService {
       const allItems = savedAdjudication.items || [];
       savedAdjudication.totalQuantity = allItems.reduce((sum, item) => sum + item.quantity, 0);
       savedAdjudication.totalPriceWithoutIVA = allItems.reduce((sum, item) => sum + (item.quantity * Number(item.unitPrice)), 0);
-      savedAdjudication.totalPriceWithIVA = savedAdjudication.totalPriceWithoutIVA * 1.19;
+      savedAdjudication.totalPriceWithIVA = savedAdjudication.totalPriceWithoutIVA * IVA_FACTOR;
       
       savedAdjudication = await this.adjudicationRepository.save(savedAdjudication);
 
@@ -271,7 +274,7 @@ export class AdjudicationsService {
       await this.deliveriesService.addItemsFromAdjudication(savedAdjudication);
     } else {
       // Create new adjudication (WITHOUT items first to get ID)
-      const newTotalPriceWithIVA = newTotalPriceWithoutIVA * 1.19;
+      const newTotalPriceWithIVA = newTotalPriceWithoutIVA * IVA_FACTOR;
 
       const adjudication = this.adjudicationRepository.create({
         ...createAdjudicationDto,
@@ -495,7 +498,7 @@ export class AdjudicationsService {
       totalPriceWithoutIVA += Number(item.unitPrice) * item.quantity;
     });
 
-    const totalPriceWithIVA = totalPriceWithoutIVA * 1.19;
+    const totalPriceWithIVA = totalPriceWithoutIVA * IVA_FACTOR;
 
     // Update adjudication totals
     adjudication.totalPriceWithoutIVA = totalPriceWithoutIVA;
@@ -539,7 +542,7 @@ export class AdjudicationsService {
       const allItems = adjudication.items || [];
       adjudication.totalQuantity = allItems.reduce((sum, item) => sum + item.quantity, 0);
       adjudication.totalPriceWithoutIVA = allItems.reduce((sum, item) => sum + (item.quantity * Number(item.unitPrice)), 0);
-      adjudication.totalPriceWithIVA = adjudication.totalPriceWithoutIVA * 1.19;
+      adjudication.totalPriceWithIVA = adjudication.totalPriceWithoutIVA * IVA_FACTOR;
       
       const savedAdjudication = await this.adjudicationRepository.save(adjudication);
       

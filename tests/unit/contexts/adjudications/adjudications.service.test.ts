@@ -26,4 +26,10 @@ describe('AdjudicationsService source regression', () => {
     const findOneContent = findOneMatch![1];
     expect(findOneContent).toContain("relations: ['items', 'licitation']");
   });
+
+  it("calculates totals with the 22% IVA everywhere", () => {
+    expect(source).toContain("const IVA_FACTOR = 1.22;");
+    expect(source).not.toMatch(/\* 1\.\d+/);
+    expect(source.match(/\* IVA_FACTOR/g)).toHaveLength(4);
+  });
 });
