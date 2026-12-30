@@ -28,6 +28,7 @@ import { BillingModule } from "../contexts/billing/billing.module";
 import { CertificatesModule } from "../contexts/certificates/certificates.module";
 import { PurchaseOrdersModule } from "../contexts/purchase-orders/purchase-orders.module";
 import { CollectionsModule } from "../contexts/collections/collections.module";
+import { BanksModule } from "../contexts/banks/banks.module";
 
 import { AuthMiddleware } from "@/src/contexts/auth/middlewares/auth.middleware";
 import { LoggerMiddleware } from "@/shared/logger/logger.middleware";
@@ -61,6 +62,7 @@ import { CorrelationIdMiddleware } from "@/shared/middlewares/correlation-id.mid
     CertificatesModule,
     PurchaseOrdersModule,
     CollectionsModule,
+    BanksModule,
   ],
 })
 export class AppModule implements NestModule {
