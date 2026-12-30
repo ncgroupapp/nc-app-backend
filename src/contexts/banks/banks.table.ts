@@ -38,6 +38,7 @@ export const CREATE_BANKS_TABLES_SQL = `
     "exchangeRate" numeric(10,4),
     "parentId" int REFERENCES bank_movements(id) ON DELETE CASCADE,
     "collectionId" int,
+    profit numeric(14,2),
     "createdAt" timestamptz NOT NULL DEFAULT now(),
     CHECK (status <> 'realizado' OR date IS NOT NULL),
     CHECK (status <> 'pendiente' OR "dueDate" IS NOT NULL)

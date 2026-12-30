@@ -5,6 +5,8 @@ import {
   OnModuleInit,
 } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
+import { splitProfit } from "../collections/collection-pdf.template";
+import { NET_SQL } from "../collections/invoice-net";
 import {
   BANK_ACCOUNTS_SEED,
   BANK_CATEGORIES_SEED,
@@ -58,6 +60,9 @@ export interface BankMovement {
   parentId: number | null;
   /** Set when it comes from Cobranzas: date, client and amount are changed there */
   collectionId: number | null;
+  /** Profit of the collection, in the account currency, and what each partner gets of it */
+  profit: number | null;
+  partners: Array<{ name: string; share: number; amount: number }>;
   shares: BankShareDto[];
 }
 
@@ -78,12 +83,29 @@ export function withBalance<
   return { items, balance };
 }
 
+const withPartners = (row: BankMovement): BankMovement => ({
+  ...row,
+  partners: row.profit === null ? [] : splitProfit(row.profit),
+});
+/** What a personal account gets of a profit, in dollars; its name is "CUENTA " and the partner's */
+const profitPart = (
+  accountName: string,
+  profit: number | null,
+  rate: number | null,
+): number =>
+  rate && profit !== null
+    ? round2(
+        (splitProfit(profit).find(p => accountName === `CUENTA ${p.name}`)
+          ?.amount ?? 0) / rate,
+      )
+    : 0;
+
 const ACCOUNT_COLUMNS = `id, code, name, kind, currency, share::float AS share`;
 const MOVEMENT_SQL = `
   SELECT m.id, m."accountId", m."conceptId", c.name AS concept, g.name AS category, m.status, m.direction,
     to_char(m.date, 'YYYY-MM-DD') AS date, to_char(m."dueDate", 'YYYY-MM-DD') AS "dueDate",
     m.operation, m.detail, m.voucher, m.amount::float AS amount, m."amountUyu"::float AS "amountUyu",
-    m."exchangeRate"::float AS "exchangeRate", m."parentId", m."collectionId",
+    m."exchangeRate"::float AS "exchangeRate", m."parentId", m."collectionId", m.profit::float AS profit,
     COALESCE((SELECT json_agg(json_build_object('accountId', s."accountId", 'direction', s.direction, 'amount', s.amount::float) ORDER BY s.id)
       FROM bank_movements s WHERE s."parentId" = m.id), '[]') AS shares
   FROM bank_movements m
@@ -141,7 +163,9 @@ export class BanksService implements OnModuleInit {
 
     const source = `
       SELECT col.id, a.id AS "accountId", a.currency, to_char(col."date", 'YYYY-MM-DD') AS date, col."amountReceived"::float AS amount,
-        left(trim(COALESCE(cl.name, col."clientName", 'Sin cliente')), 200) AS detail
+        left(trim(COALESCE(cl.name, col."clientName", 'Sin cliente')), 200) AS detail,
+        (round(COALESCE((SELECT sum(${NET_SQL}) FROM collection_invoices ci JOIN billing_documents d ON d.id = ci."billingDocumentId"
+          WHERE ci."collectionId" = col.id), 0), 2) - col.cost)::float AS profit
       FROM collections col
       JOIN bank_accounts a ON a.kind = 'empresa' AND a.currency = col.currency AND col."date" >= a."openingDate"
       LEFT JOIN clients cl ON cl.id = col."clientId"
@@ -156,21 +180,23 @@ export class BanksService implements OnModuleInit {
       date: string;
       amount: number;
       detail: string;
+      profit: number;
       movementId: number | null;
       oldAccountId: number | null;
-      oldAmount: number | null;
+      oldProfit: number | null;
       exchangeRate: number | null;
     }> = await manager.query(
-      `SELECT s.*, m.id AS "movementId", m."accountId" AS "oldAccountId", m.amount::float AS "oldAmount", m."exchangeRate"::float AS "exchangeRate"
+      `SELECT s.*, m.id AS "movementId", m."accountId" AS "oldAccountId", m.profit::float AS "oldProfit", m."exchangeRate"::float AS "exchangeRate"
        FROM (${source}) s LEFT JOIN bank_movements m ON m."collectionId" = s.id
        WHERE m.id IS NULL OR m."accountId" <> s."accountId" OR m.date <> s.date::date OR m.amount::float <> s.amount OR m.detail IS DISTINCT FROM s.detail
+         OR m.profit::float IS DISTINCT FROM s.profit
        ORDER BY s.id`,
     );
     for (const row of changed) {
       if (!row.movementId) {
         await manager.query(
-          `INSERT INTO bank_movements ("accountId", "conceptId", status, direction, date, operation, detail, voucher, amount, "collectionId")
-           VALUES ($1, $2, 'realizado', 'entrada', $3, 'Transferencia', $4, $5, $6, $7) ON CONFLICT ("collectionId") DO NOTHING`,
+          `INSERT INTO bank_movements ("accountId", "conceptId", status, direction, date, operation, detail, voucher, amount, "collectionId", profit)
+           VALUES ($1, $2, 'realizado', 'entrada', $3, 'Transferencia', $4, $5, $6, $7, $8) ON CONFLICT ("collectionId") DO NOTHING`,
           [
             row.accountId,
             concept.id,
@@ -179,6 +205,7 @@ export class BanksService implements OnModuleInit {
             `CB-${String(row.id).padStart(4, "0")}`,
             row.amount,
             row.id,
+            row.profit,
           ],
         );
         await this.splitCollection(manager, row.id);
@@ -186,7 +213,7 @@ export class BanksService implements OnModuleInit {
       }
       const sameAccount = row.accountId === row.oldAccountId;
       await manager.query(
-        `UPDATE bank_movements SET "accountId" = $2, date = $3, detail = $4, amount = $5, "exchangeRate" = $6 WHERE id = $1`,
+        `UPDATE bank_movements SET "accountId" = $2, date = $3, detail = $4, amount = $5, "exchangeRate" = $6, profit = $7 WHERE id = $1`,
         [
           row.movementId,
           row.accountId,
@@ -194,6 +221,7 @@ export class BanksService implements OnModuleInit {
           row.detail,
           row.amount,
           sameAccount ? row.exchangeRate : null,
+          row.profit,
         ],
       );
       if (!sameAccount) {
@@ -206,35 +234,44 @@ export class BanksService implements OnModuleInit {
         continue;
       }
       const rate = row.currency === "UYU" ? row.exchangeRate : 1;
-      const shares: Array<{ id: number; amount: number; percent: number }> =
+      const shares: Array<{ id: number; amount: number; name: string }> =
         await manager.query(
-          `SELECT s.id, s.amount::float AS amount, a.share::float AS percent
+          `SELECT s.id, s.amount::float AS amount, a.name
          FROM bank_movements s JOIN bank_accounts a ON a.id = s."accountId" WHERE s."parentId" = $1`,
           [row.movementId],
         );
+      if (!shares.length && (row.oldProfit ?? 0) <= 0 && row.profit > 0) {
+        await this.splitCollection(manager, row.id);
+        continue;
+      }
       for (const share of shares) {
-        const part = (total: number) =>
-          rate ? round2((round2(total / rate) * share.percent) / 100) : 0;
-        // An amount typed by hand is kept; the percentage follows the new total
-        const amount =
-          share.amount === part(row.oldAmount!)
-            ? part(row.amount)
-            : share.amount;
+        // An amount typed by hand is kept; the partner's part follows the new profit
+        const follows =
+          share.amount === profitPart(share.name, row.oldProfit, rate);
+        const amount = follows
+          ? profitPart(share.name, row.profit, rate)
+          : share.amount;
+        if (amount <= 0) {
+          await manager.query(`DELETE FROM bank_movements WHERE id = $1`, [
+            share.id,
+          ]);
+          continue;
+        }
         await manager.query(
           `UPDATE bank_movements SET date = $2, detail = $3, amount = $4 WHERE id = $1`,
-          [share.id, row.date, row.detail, amount || share.amount],
+          [share.id, row.date, row.detail, amount],
         );
       }
     }
   }
 
-  /** Gives each personal account its percentage of a collection; afterwards it can be changed from the company account */
+  /** Gives each personal account its part of the profit of a collection, as Cobranzas shows it; afterwards it can be changed from the company account */
   private async splitCollection(
     manager: EntityManager,
     collectionId: number,
   ): Promise<void> {
     const [parent] = await manager.query(
-      `SELECT m.id, m.amount::float AS amount, a.currency FROM bank_movements m JOIN bank_accounts a ON a.id = m."accountId"
+      `SELECT m.id, m.profit::float AS profit, a.currency FROM bank_movements m JOIN bank_accounts a ON a.id = m."accountId"
        WHERE m."collectionId" = $1`,
       [collectionId],
     );
@@ -256,15 +293,13 @@ export class BanksService implements OnModuleInit {
         [parent.id, rate],
       );
     }
-    const accounts: Array<{ id: number; share: number }> = await manager.query(
-      `SELECT a.id, a.share::float AS share FROM bank_accounts a JOIN bank_movements m ON m.id = $1
-       WHERE a.kind = 'personal' AND a.share > 0 AND m.date >= a."openingDate" ORDER BY a.position`,
+    const accounts: Array<{ id: number; name: string }> = await manager.query(
+      `SELECT a.id, a.name FROM bank_accounts a JOIN bank_movements m ON m.id = $1
+       WHERE a.kind = 'personal' AND m.date >= a."openingDate" ORDER BY a.position`,
       [parent.id],
     );
     for (const account of accounts) {
-      const amount = round2(
-        (round2(parent.amount / rate) * account.share) / 100,
-      );
+      const amount = profitPart(account.name, parent.profit, rate);
       if (amount <= 0) continue;
       await manager.query(
         `INSERT INTO bank_movements ("accountId", "conceptId", status, direction, date, operation, detail, voucher, amount, "parentId")
@@ -316,7 +351,7 @@ export class BanksService implements OnModuleInit {
     ]);
     const movements = withBalance(
       account.openingBalance,
-      done as BankMovement[],
+      (done as BankMovement[]).map(withPartners),
     );
     const forecast = withBalance(movements.balance, pending as BankMovement[]);
     const total = (direction: string) =>
@@ -573,7 +608,7 @@ export class BanksService implements OnModuleInit {
       [id],
     );
     if (!row) throw new NotFoundException("No existe ese movimiento");
-    return row;
+    return withPartners(row);
   }
 
   /** Checks the movement against its account and returns the column values in insert order */

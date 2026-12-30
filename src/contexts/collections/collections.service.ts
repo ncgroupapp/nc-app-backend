@@ -6,6 +6,7 @@ import { DataSource, EntityManager } from "typeorm";
 import { BanksService } from "../banks/banks.service";
 import { CollectionTotals, PROFIT_PARTNERS, collectionTotals, renderCollectionPdf } from "./collection-pdf.template";
 import { CREATE_COLLECTIONS_TABLES_SQL } from "./collections.table";
+import { NET_SQL } from "./invoice-net";
 import { PendingInvoicesDto, SaveCollectionDto, UpdateCollectionDto } from "./dto/collection.dto";
 
 export interface CollectionInvoice {
@@ -45,19 +46,6 @@ export interface CollectionView {
   totals: CollectionTotals;
   createdAt: string;
 }
-
-/**
- * Net of an invoice. Many loaded invoices have the net stored in "tax" and 0 in "subtotal", so:
- * use subtotal when subtotal + tax adds up to the total; else "tax" when it is the net at the 22 % or 10 %
- * rate; else the total without the basic 22 % VAT.
- */
-const NET_SQL = `
-  CASE
-    WHEN d.subtotal > 0 AND abs(d.subtotal + COALESCE(d.tax, 0) - d.total) <= 0.05 THEN d.subtotal
-    WHEN d.tax > 0 AND abs(round(d.tax * 1.22, 2) - d.total) <= 0.05 THEN d.tax
-    WHEN d.tax > 0 AND abs(round(d.tax * 1.10, 2) - d.total) <= 0.05 THEN d.tax
-    ELSE round(COALESCE(d.total, 0) / 1.22, 2)
-  END`;
 
 /** Net, VAT (total minus net) and total of an invoice */
 const INVOICE_COLUMNS = `

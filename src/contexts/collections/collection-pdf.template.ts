@@ -71,15 +71,21 @@ export interface CollectionTotals {
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
+/** What each partner gets of the profit; the rounding cents go to the first one */
+export function splitProfit(profit: number): Array<{ name: string; share: number; amount: number }> {
+  const partners = PROFIT_PARTNERS.map((p) => ({ ...p, amount: round2((profit * p.share) / 100) }));
+  const spread = round2(profit - partners.reduce((sum, p) => sum + p.amount, 0));
+  if (partners.length && spread !== 0) partners[0].amount = round2(partners[0].amount + spread);
+  return partners;
+}
+
 /** Totals of a collection and the profit split among the partners (cents go to the first one) */
 export function collectionTotals(data: Pick<CollectionPdfData, "invoices" | "cost" | "purchaseTax" | "amountReceived">): CollectionTotals {
   const net = round2(data.invoices.reduce((sum, i) => sum + i.net, 0));
   const salesTax = round2(data.invoices.reduce((sum, i) => sum + i.tax, 0));
   const invoiced = round2(data.invoices.reduce((sum, i) => sum + i.total, 0));
   const profit = round2(net - data.cost);
-  const partners = PROFIT_PARTNERS.map((p) => ({ ...p, amount: round2((profit * p.share) / 100) }));
-  const spread = round2(profit - partners.reduce((sum, p) => sum + p.amount, 0));
-  if (partners.length && spread !== 0) partners[0].amount = round2(partners[0].amount + spread);
+  const partners = splitProfit(profit);
   return {
     net,
     salesTax,
