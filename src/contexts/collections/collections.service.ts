@@ -105,12 +105,15 @@ export class CollectionsService implements OnModuleInit {
 
   async create(dto: SaveCollectionDto): Promise<CollectionView> {
     return this.dataSource.transaction(async (manager) => {
+      // The number is the id: it follows the last one there is, so deleting the last collection frees its number.
+      // The lock keeps two people saving at once from getting the same one.
+      await manager.query(`LOCK TABLE collections IN SHARE ROW EXCLUSIVE MODE`);
       const invoices = await this.checkInvoices(manager, dto.invoiceIds, null);
       const first = invoices[0];
       const [{ id }] = await manager.query(
-        `INSERT INTO collections ("date", "clientId", "clientName", "clientRut", "currency", "amountReceived", "bank", "reference",
+        `INSERT INTO collections ("id", "date", "clientId", "clientName", "clientRut", "currency", "amountReceived", "bank", "reference",
                                   "cost", "purchaseTax", "licitationId", "notes")
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+         VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM collections), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         [
           dto.date,
           first.clientId,
