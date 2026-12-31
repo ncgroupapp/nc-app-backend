@@ -1,6 +1,6 @@
 import { PartialType } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { ArrayUnique, IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from "class-validator";
+import { ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength, Min } from "class-validator";
 
 export class SavePurchaseOrderDto {
   @IsString()
@@ -51,6 +51,34 @@ export class SavePurchaseOrderDto {
 }
 
 export class UpdatePurchaseOrderDto extends PartialType(SavePurchaseOrderDto) {}
+
+export class FilterControlDto {
+  /** Leaves out what is older than this date (YYYY-MM-DD) */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  from?: string;
+}
+
+export class ReviewFindingDto {
+  @IsString()
+  @Matches(/^[a-z_]+:[\d.:-]+$/)
+  @MaxLength(200)
+  key!: string;
+
+  @IsBoolean()
+  reviewed!: boolean;
+}
+
+export class FilterInboxDto {
+  @IsOptional()
+  @IsIn(["pendiente", "confirmada", "descartada"])
+  status?: "pendiente" | "confirmada" | "descartada";
+}
+
+export class DiscardInboxOrderDto {
+  @IsBoolean()
+  discarded!: boolean;
+}
 
 export class FilterPurchaseOrdersDto {
   @IsOptional()

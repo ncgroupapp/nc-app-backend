@@ -337,6 +337,17 @@ export class MailSyncService implements OnModuleInit, OnModuleDestroy {
     return { data, filename: attachment.filename, mimeType: attachment.mimeType || "application/octet-stream" };
   }
 
+  // --- For other modules that read the same mailboxes ---
+
+  async connectedAccounts(): Promise<Array<{ id: number; email: string }>> {
+    const accounts = await this.accountRepository.find({ where: { active: true, needsReconnect: false } });
+    return accounts.map(({ id, email }) => ({ id, email }));
+  }
+
+  accessTokenFor(accountId: number): Promise<string> {
+    return this.getAccessToken(accountId);
+  }
+
   // --- Internals ---
 
   /**

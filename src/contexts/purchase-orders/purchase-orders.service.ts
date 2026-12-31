@@ -28,14 +28,17 @@ export interface PurchaseOrderView {
   createdAt: string;
 }
 
-export interface PurchaseOrderReading extends ParsedPurchaseOrder {
+export interface PurchaseOrderReading extends ParsedPurchaseOrder, OrderMatches {
   /** False when the PDF has no text (a scan) and nothing could be read */
   readable: boolean;
+}
+
+export interface OrderMatches {
   /** Client of the app matched by RUT or name */
   client: { id: number; name: string } | null;
   /** Licitation whose call number is the purchase the order comes from */
   licitation: { id: number; callNumber: string; internalNumber: string | null } | null;
-  /** An order with the same number is already loaded */
+  /** An order with the same number, of the same client, is already loaded */
   existingOrderId: number | null;
 }
 
@@ -84,9 +87,13 @@ export class PurchaseOrdersService implements OnModuleInit {
 
   constructor(private readonly dataSource: DataSource) {}
 
+  async ensureTables(): Promise<void> {
+    await this.dataSource.query(CREATE_PURCHASE_ORDERS_TABLES_SQL);
+  }
+
   async onModuleInit(): Promise<void> {
     try {
-      await this.dataSource.query(CREATE_PURCHASE_ORDERS_TABLES_SQL);
+      await this.ensureTables();
     } catch (error) {
       this.logger.error("Could not ensure purchase orders tables", error instanceof Error ? error.stack : String(error));
     }
@@ -141,16 +148,31 @@ export class PurchaseOrdersService implements OnModuleInit {
   }
 
   async create(dto: SavePurchaseOrderDto): Promise<PurchaseOrderView> {
-    const id = await this.dataSource.transaction(async (manager) => {
-      const [{ id }] = await manager.query(
-        `INSERT INTO purchase_orders (number, "issueDate", "clientId", "licitationId", currency, total, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [dto.number.trim(), dto.issueDate ?? null, dto.clientId ?? null, dto.licitationId ?? null, dto.currency ?? null, dto.total ?? null, dto.notes ?? null],
-      );
-      await this.saveLinks(manager, id, dto);
-      return id as number;
-    });
+    const id = await this.dataSource.transaction((manager) => this.insert(manager, dto));
     return this.findOne(id);
+  }
+
+  /** Inserts an order with its links and, if given, its file. Returns its id. */
+  async insert(manager: EntityManager, dto: SavePurchaseOrderDto, file?: { fileName: string; mimeType: string; data: Buffer }): Promise<number> {
+    const [{ id }] = await manager.query(
+      `INSERT INTO purchase_orders (number, "issueDate", "clientId", "licitationId", currency, total, notes, "fileName", "mimeType", "fileSize", "fileData")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [
+        dto.number.trim(),
+        dto.issueDate ?? null,
+        dto.clientId ?? null,
+        dto.licitationId ?? null,
+        dto.currency ?? null,
+        dto.total ?? null,
+        dto.notes ?? null,
+        file?.fileName ?? null,
+        file?.mimeType ?? null,
+        file?.data.length ?? null,
+        file?.data ?? null,
+      ],
+    );
+    await this.saveLinks(manager, id, dto);
+    return id as number;
   }
 
   async update(id: number, dto: UpdatePurchaseOrderDto): Promise<PurchaseOrderView> {
@@ -200,6 +222,11 @@ export class PurchaseOrdersService implements OnModuleInit {
     if (!text.trim()) return { ...EMPTY_READING, readable: false };
 
     const parsed = parsePurchaseOrder(text);
+    return { readable: true, ...parsed, ...(await this.match(parsed)) };
+  }
+
+  /** Client, licitation and already loaded order that correspond to the data read from an order. */
+  async match(parsed: ParsedPurchaseOrder): Promise<OrderMatches> {
     const clients: MatchableClient[] = await this.dataSource.query(`SELECT id, name, identifier FROM clients`);
     const clientMatch = matchClient({ clientRut: parsed.clientRut, clientName: parsed.clientName }, clients);
     const client = clientMatch ? clients.find((c) => c.id === clientMatch.clientId) ?? null : null;
@@ -208,28 +235,30 @@ export class PurchaseOrdersService implements OnModuleInit {
     let licitation: PurchaseOrderReading["licitation"] = null;
     if (parsed.purchaseNumber) {
       const key = parsed.purchaseNumber.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      // "CD 370/2026" and "CD 2026 370" are the same purchase, written by two agencies
+      const swapped = parsed.purchaseNumber.toUpperCase().match(/^([A-Z]+)\s*(\d{1,7})\/(20\d{2})$/);
       const [found] = await this.dataSource.query(
         `SELECT id, "callNumber", "internalNumber" FROM licitations
-          WHERE regexp_replace(upper("callNumber"), '[^A-Z0-9]', '', 'g') LIKE '%' || $1
+          WHERE regexp_replace(upper("callNumber"), '[^A-Z0-9]', '', 'g') LIKE ANY($1::text[])
           ORDER BY "createdAt" DESC LIMIT 1`,
-        [key],
+        [[`%${key}`, ...(swapped ? [`%${swapped[1]}${swapped[3]}${swapped[2]}`] : [])]],
       );
       licitation = found ?? null;
     }
 
-    // Same digits = same order, however it was typed ("OC 2026 5199", "I.SALTO- OC 2026 5199")
+    // Same digits = same order, however it was typed ("OC 2026 5199", "I.SALTO- OC 2026 5199"),
+    // unless they are from different clients: every Intendencia numbers its own
     const digits = parsed.number?.replace(/\D/g, "") ?? "";
     const [existing] =
       digits.length >= 4
         ? await this.dataSource.query(
-            `SELECT id FROM purchase_orders WHERE regexp_replace(number, '\\D', '', 'g') = $1 LIMIT 1`,
-            [digits],
+            `SELECT id FROM purchase_orders WHERE regexp_replace(number, '\\D', '', 'g') = $1
+                AND ($2::int IS NULL OR "clientId" IS NULL OR "clientId" = $2) LIMIT 1`,
+            [digits, client?.id ?? null],
           )
         : [];
 
     return {
-      readable: true,
-      ...parsed,
       client: client ? { id: client.id, name: client.name } : null,
       licitation,
       existingOrderId: existing?.id ?? null,

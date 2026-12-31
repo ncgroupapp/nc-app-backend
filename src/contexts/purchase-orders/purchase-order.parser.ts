@@ -140,6 +140,8 @@ export function parsePurchaseOrder(text: string): ParsedPurchaseOrder {
 
 /** Not the copy type ("Principal"), a date, a column header or a line full of numbers */
 function looksLikeAgencyName(line: string): boolean {
+  // The supplier's line, which is us
+  if (/^PROVEEDOR\b|\bNC GROUP\b/i.test(line) || line.includes(OWN_RUT)) return false;
   if (/^(principal|copia|duplicado|original)$/i.test(line)) return false;
   if (/^ART[IÍ]CULO/i.test(line) || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(line)) return false;
   const letters = line.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, "").length;

@@ -14,5 +14,6 @@ import { SolicitudesService } from "./solicitudes.service";
   imports: [TypeOrmModule.forFeature([MailAccount, Solicitud, SolicitudMessage, SolicitudAttachment, Product])],
   controllers: [SolicitudesController],
   providers: [SolicitudesService, MailSyncService, LicitacionDraftService],
+  exports: [MailSyncService],
 })
 export class SolicitudesModule {}

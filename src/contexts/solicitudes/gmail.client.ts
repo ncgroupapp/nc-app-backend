@@ -182,6 +182,25 @@ export async function listThreads(
   return { threads: result.threads ?? [], nextPageToken: result.nextPageToken };
 }
 
+/** Ids of the messages that match a Gmail search, newest first (at most `maxPages` × 100). */
+export async function listMessageIds(accessToken: string, query: string, maxPages = 5): Promise<string[]> {
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const params = new URLSearchParams({ q: query, maxResults: "100" });
+    if (pageToken) params.set("pageToken", pageToken);
+    const result = await gmailGet<{ messages?: Array<{ id: string }>; nextPageToken?: string }>(accessToken, `/messages?${params.toString()}`);
+    ids.push(...(result.messages ?? []).map((m) => m.id));
+    pageToken = result.nextPageToken;
+    if (!pageToken) break;
+  }
+  return ids;
+}
+
+export async function getMessage(accessToken: string, messageId: string): Promise<GmailMessage> {
+  return gmailGet<GmailMessage>(accessToken, `/messages/${encodeURIComponent(messageId)}?format=full`);
+}
+
 export async function getThread(accessToken: string, threadId: string): Promise<GmailThread> {
   return gmailGet<GmailThread>(accessToken, `/threads/${encodeURIComponent(threadId)}?format=full`);
 }
