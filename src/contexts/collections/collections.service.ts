@@ -18,6 +18,8 @@ export interface CollectionInvoice {
   net: number;
   tax: number;
   total: number;
+  /** Cost of its goods without VAT; null when it was not loaded for this invoice */
+  cost?: number | null;
   clientId: number | null;
   clientName: string | null;
   clientRut: string | null;
@@ -110,6 +112,7 @@ export class CollectionsService implements OnModuleInit {
       await manager.query(`LOCK TABLE collections IN SHARE ROW EXCLUSIVE MODE`);
       const invoices = await this.checkInvoices(manager, dto.invoiceIds, null);
       const first = invoices[0];
+      const costs = this.resolveCosts(dto, dto.invoiceIds);
       const [{ id }] = await manager.query(
         `INSERT INTO collections ("id", "date", "clientId", "clientName", "clientRut", "currency", "amountReceived", "bank", "reference",
                                   "cost", "purchaseTax", "licitationId", "notes")
@@ -123,13 +126,14 @@ export class CollectionsService implements OnModuleInit {
           dto.amountReceived,
           dto.bank?.trim() || null,
           dto.reference?.trim() || null,
-          dto.cost ?? 0,
+          costs.total,
           dto.purchaseTax ?? 0,
           dto.licitationId ?? null,
           dto.notes?.trim() || null,
         ],
       );
       await this.linkInvoices(manager, id, dto.invoiceIds, dto.date);
+      await this.saveCosts(manager, id, costs.byInvoice);
       await this.banksService.syncCollections(manager);
       return this.findOne(id, manager);
     });
@@ -139,6 +143,7 @@ export class CollectionsService implements OnModuleInit {
     return this.dataSource.transaction(async (manager) => {
       const current = await this.findOne(id, manager);
       const date = dto.date ?? current.date;
+      const costs = this.resolveCosts(dto, dto.invoiceIds ?? current.invoices.map((i) => i.id), current);
       let client = { clientId: current.clientId, clientName: current.clientName, clientRut: current.clientRut, currency: current.currency };
 
       if (dto.invoiceIds) {
@@ -169,12 +174,13 @@ export class CollectionsService implements OnModuleInit {
           dto.amountReceived ?? current.amountReceived,
           dto.bank !== undefined ? dto.bank?.trim() || null : current.bank,
           dto.reference !== undefined ? dto.reference?.trim() || null : current.reference,
-          dto.cost ?? current.cost,
+          costs.total,
           dto.purchaseTax ?? current.purchaseTax,
           dto.licitationId !== undefined ? dto.licitationId : current.licitation?.id ?? null,
           dto.notes !== undefined ? dto.notes?.trim() || null : current.notes,
         ],
       );
+      await this.saveCosts(manager, id, costs.byInvoice);
       await this.banksService.syncCollections(manager);
       return this.findOne(id, manager);
     });
@@ -235,7 +241,7 @@ export class CollectionsService implements OnModuleInit {
               CASE WHEN l.id IS NULL THEN NULL
                    ELSE json_build_object('id', l.id, 'callNumber', l."callNumber", 'internalNumber', l."internalNumber") END AS licitation,
               COALESCE((SELECT json_agg(inv ORDER BY inv."issueDate", inv.id) FROM (
-                  SELECT ${INVOICE_COLUMNS} FROM collection_invoices ci
+                  SELECT ${INVOICE_COLUMNS}, ci.cost::float AS cost FROM collection_invoices ci
                   JOIN billing_documents d ON d.id = ci."billingDocumentId" LEFT JOIN clients c ON c.id = d."clientId"
                   WHERE ci."collectionId" = col.id) inv), '[]') AS invoices
        FROM collections col
@@ -279,6 +285,38 @@ export class CollectionsService implements OnModuleInit {
       throw new BadRequestException("Las facturas de una cobranza tienen que ser del mismo cliente");
     }
     return rows;
+  }
+
+  /** Cost of each invoice and their total. With only a total, it belongs to the invoice when there is just one */
+  private resolveCosts(
+    dto: Pick<UpdateCollectionDto, "cost" | "invoiceCosts">,
+    ids: number[],
+    current?: CollectionView,
+  ): { total: number; byInvoice: Map<number, number> } {
+    const sum = (costs: Map<number, number>) => Math.round([...costs.values()].reduce((s, c) => s + c, 0) * 100) / 100;
+    if (dto.invoiceCosts) {
+      if (dto.invoiceCosts.some((c) => !ids.includes(c.invoiceId))) {
+        throw new BadRequestException("Hay un costo de una factura que no está en la cobranza");
+      }
+      const byInvoice = new Map(dto.invoiceCosts.map((c) => [c.invoiceId, c.cost]));
+      return { total: sum(byInvoice), byInvoice };
+    }
+    if (dto.cost !== undefined && dto.cost !== current?.cost) {
+      return { total: dto.cost, byInvoice: new Map(ids.length === 1 ? [[ids[0], dto.cost]] : []) };
+    }
+    const kept = new Map(
+      (current?.invoices ?? []).flatMap((i): Array<[number, number]> => (i.cost != null && ids.includes(i.id) ? [[i.id, i.cost]] : [])),
+    );
+    return { total: kept.size ? sum(kept) : current?.cost ?? 0, byInvoice: kept };
+  }
+
+  private async saveCosts(manager: EntityManager, collectionId: number, costs: Map<number, number>): Promise<void> {
+    await manager.query(
+      `UPDATE collection_invoices ci SET "cost" = (
+         SELECT v.cost FROM unnest($2::int[], $3::numeric[]) AS v(id, cost) WHERE v.id = ci."billingDocumentId")
+       WHERE ci."collectionId" = $1`,
+      [collectionId, [...costs.keys()], [...costs.values()]],
+    );
   }
 
   private async linkInvoices(manager: EntityManager, collectionId: number, ids: number[], date: string): Promise<void> {

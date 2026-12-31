@@ -26,5 +26,9 @@ export const CREATE_COLLECTIONS_TABLES_SQL = `
     "billingDocumentId" integer NOT NULL REFERENCES "billing_documents"("id") ON DELETE CASCADE,
     PRIMARY KEY ("collectionId", "billingDocumentId")
   );
+  ALTER TABLE "collection_invoices" ADD COLUMN IF NOT EXISTS "cost" numeric(14,2);
+  UPDATE "collection_invoices" ci SET "cost" = col."cost" FROM "collections" col
+    WHERE col."id" = ci."collectionId" AND ci."cost" IS NULL AND col."cost" > 0
+      AND (SELECT count(*) FROM "collection_invoices" x WHERE x."collectionId" = col."id") = 1;
   CREATE UNIQUE INDEX IF NOT EXISTS "UQ_collection_invoices_document" ON "collection_invoices" ("billingDocumentId");
 `;

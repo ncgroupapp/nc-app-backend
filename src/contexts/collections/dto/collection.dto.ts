@@ -11,7 +11,17 @@ import {
   IsString,
   MaxLength,
   Min,
+  ValidateNested,
 } from "class-validator";
+
+export class InvoiceCostDto {
+  @IsInt()
+  invoiceId!: number;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  cost!: number;
+}
 
 export class SaveCollectionDto {
   /** Date the transfer was received */
@@ -33,7 +43,15 @@ export class SaveCollectionDto {
   @MaxLength(100)
   reference?: string | null;
 
-  /** Cost of the goods, without VAT, in the collection currency */
+  /** Cost of the goods of each invoice, without VAT, in the collection currency. The total cost is their sum */
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique((c: InvoiceCostDto) => c.invoiceId)
+  @ValidateNested({ each: true })
+  @Type(() => InvoiceCostDto)
+  invoiceCosts?: InvoiceCostDto[];
+
+  /** Total cost, for when it is not known by invoice; ignored if invoiceCosts is sent */
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })

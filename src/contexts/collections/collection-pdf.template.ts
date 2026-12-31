@@ -33,6 +33,8 @@ export interface CollectionPdfInvoice {
   net: number;
   tax: number;
   total: number;
+  /** Cost of its goods, without VAT; null when it was not loaded for this invoice */
+  cost?: number | null;
 }
 
 export interface CollectionPdfData {
@@ -197,20 +199,17 @@ export function renderCollectionPdf(doc: PDFKit.PDFDocument, data: CollectionPdf
   // === INVOICES ===
   y = sectionTitle(doc, "FACTURAS CANCELADAS", y);
   const w = contentWidth;
+  const byInvoice = data.invoices.some((i) => i.cost != null);
+  const widths = byInvoice ? [0.15, 0.13, 0.15, 0.13, 0.15, 0.14, 0.15] : [0.24, 0.16, 0.2, 0.18, 0.22];
+  const labels = ["Factura", "Fecha", "Neto", "IVA", "Total", "Costo", "Ganancia"];
   y = table(
     doc,
     y,
+    widths.map((share, i) => ({ label: labels[i], width: w * share, align: i > 1 ? "right" : "left" })),
     [
-      { label: "Factura", width: w * 0.24 },
-      { label: "Fecha", width: w * 0.16 },
-      { label: "Neto", width: w * 0.2, align: "right" },
-      { label: "IVA", width: w * 0.18, align: "right" },
-      { label: "Total", width: w * 0.22, align: "right" },
-    ],
-    [
-      ...data.invoices.map((i) => [i.label, day(i.issueDate), money(i.net), money(i.tax), money(i.total)]),
-      [`Total ${cur}`, "", money(totals.net), money(totals.salesTax), money(totals.invoiced)],
-    ],
+      ...data.invoices.map((i) => [i.label, day(i.issueDate), money(i.net), money(i.tax), money(i.total), i.cost == null ? "Falta" : money(i.cost), i.cost == null ? "—" : money(round2(i.net - i.cost))]),
+      [`Total ${cur}`, "", money(totals.net), money(totals.salesTax), money(totals.invoiced), money(data.cost), money(totals.profit)],
+    ].map((row) => row.slice(0, widths.length)),
     "last",
   );
   y += 22;
